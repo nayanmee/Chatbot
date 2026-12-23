@@ -33,9 +33,10 @@ const python = {
   S1: [
     "test_denied_queries_leave_dataset_unchanged",
     "test_sql_tool_advertises_enforced_limits",
+    "test_like_pattern_limit_counts_bytes",
     "test_timeout_reports_how_to_reduce_work",
   ],
-  F3: "test_discovery_and_analysis",
+  F3: ["test_discovery_and_analysis", "test_text_filters_and_partitioned_lag"],
   F1: "test_boundary_and_unanswered",
   F2: "test_baseline_and_batch",
 };

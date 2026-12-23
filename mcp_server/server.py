@@ -14,15 +14,16 @@ from mcp.server.fastmcp import Context, FastMCP
 server = FastMCP("datasets", host="127.0.0.1", port=int(os.getenv("MCP_PORT", "8787")),
                  stateless_http=True, json_response=True)
 FUNCTIONS = set("count sum avg total min max round coalesce ifnull nullif abs lower upper "
-                "date time datetime strftime julianday unixepoch length substr trim".split())
+                "date time datetime strftime julianday unixepoch length substr trim like instr lag".split())
 QUERY_SECONDS = 5
+MAX_LIKE_BYTES = 256
 MAX_ROWS = 100
 MAX_RESULT_BYTES = 65_536
 SQL_DESCRIPTION = (
     f"One read-only SQLite SELECT. {QUERY_SECONDS}s timeout, at most {MAX_ROWS} rows and "
     f"{MAX_RESULT_BYTES} JSON bytes. Functions are limited to {' '.join(sorted(FUNCTIONS))}. "
-    "LIKE and instr are blocked. Use substr for fixed prefixes. "
-    "Use known columns and combine aggregates in one scan. Avoid unnecessary joins and sorts."
+    f"LIKE patterns up to {MAX_LIKE_BYTES} bytes. Combine measures in one scan with conditional aggregates. "
+    "Avoid unnecessary joins and sorts."
 )
 
 
@@ -51,6 +52,7 @@ def query(path, operation, arg):
         elif operation == "describe":
             cursor = db.execute("SELECT name,type,pk FROM pragma_table_info(?)", (arg,))
         else:
+            db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_BYTES)
             db.set_authorizer(authorize)
             cursor = db.execute(arg)
             if cursor.description is None:

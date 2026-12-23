@@ -76,6 +76,6 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
 - **Clarification** · If a proposed sum uses two parallel columns discovered together and the request names one qualifier, ask the model to reconsider once. Trace this as skipped. A remaining ambiguity goes to the user.
 - **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts and conflicting percentage comparisons share one correction attempt within the remaining budget.
-- **SQL** · MCP advertises its allowed functions, time and output limits. Timeouts suggest simplifying the query or asking the user to narrow the scope.
+- **SQL** · MCP advertises its function allowlist, 5 s deadline, 100 rows and 65,536 JSON bytes. SQLite enforces a 256-byte pattern limit on `LIKE`. Text searches and partitioned `lag` use the same read-only path. Timeouts suggest simplifying the query or asking the user to narrow the scope.
 - **Model output** · Reject blank answers and DSML tool markup before Markdown formatting. Never run SQL from answer text. If correction fails or no calls remain, show a failure. Preserve older records and traces, show invalid answers as failed and omit them from chat memory.
 - **List only** · Keep one Markdown table for explicit list-only requests. Preserve prose when explanation is requested or table boundaries are unclear.

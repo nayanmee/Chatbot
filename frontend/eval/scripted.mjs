@@ -118,7 +118,7 @@ export function script(lab) {
     }
     if (q === "Open question" && !m.includes("Custom answer")) {
       const description = body.tools.find((t) => t.function.name === "execute_readonly_sql")?.function.description;
-      if (!description?.includes("5s") || !description.includes("LIKE") || !description.includes("substr"))
+      if (!["5s", "LIKE patterns up to 256 bytes", "instr", "lag", "substr"].every((s) => description?.includes(s)))
         throw Error("The SQL constraints did not reach the model");
       if (!done) return result(tool("describe_table", { table: "conversations" }));
       return result(tool("ask_user", { question: "What time range?", options: [] }));
