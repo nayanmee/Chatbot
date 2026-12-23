@@ -16,6 +16,9 @@ final class AnswerChecks {
             "The model returned a tool request instead of an answer. Please retry with a more specific question."),
         COUNTS("The draft contains a count ratio not present in SQL results. Recheck the counts with SQL or omit that claim.",
             "Could not verify the count ratio against the query results. Try asking for the underlying counts."),
+        MISSING_EFFECT("An unobserved value has no known effect on the mean. Report the observed result and "
+            + "exclusions. Remove the predicted direction unless the user supplied an explicit assumption.",
+            "Could not verify the effect of missing values. Specify how to treat them or ask for observed values only."),
         COMPARISON("A percentage-point comparison contradicts the SQL results. Give each selection and its reason "
             + "using its own measured rate. Omit the gap unless specifically requested.",
             "Could not verify the percentage comparison. Try asking for the individual rates.");
@@ -34,6 +37,31 @@ final class AnswerChecks {
     static Issue invalidDraft(String text) {
         if (text == null || text.isBlank()) return Issue.EMPTY;
         return hasToolText(text) ? Issue.TOOL_TEXT : null;
+    }
+
+    // Only move a standalone acknowledgement or field mapping past a clear result.
+    // Keep the whole paragraph and all subsequent caveats, including their Markdown.
+    private static final Pattern ORDERED = Pattern.compile(
+        "(?i)\\b(?:before|then|preface|start with|begin with|lead with|first[, :]+(?:show|explain|describe|give)|"
+        + "(?:method\\w*|calculation|assumptions?|preferences?|sql|explanation|reasoning) first)\\b");
+    private static final Pattern PREFACE = Pattern.compile(
+        "(?i)^(?:(?:I(?:'ve| have)? )?saved your preferences?\\b|(?:using|I used) `[^`\n]+` (?:as|to) )");
+    private static final Pattern TABLE = Pattern.compile(
+        "^\\|[^\\r\\n]+\\|\\h*\\R\\|(?:\\h*:?-+:?\\h*\\|){2,}+\\h*\\R\\|[^\\r\\n]+\\|");
+
+    String present(String answer, String request) {
+        if (!PREFACE.matcher(answer).find() || ORDERED.matcher(request).find()) return answer;
+        String[] parts = answer.splitWithDelimiters("\\r?\\n(?:[ \\t]*\\r?\\n)+", 4);
+        if (parts.length < 3 || parts[0].length() > 500 || parts[0].contains("\n")) return answer;
+        boolean titledTable = parts.length >= 5 && parts[2].matches("(?:\\*\\*.+\\*\\*|#{1,6} .+)")
+            && TABLE.matcher(parts[4]).find();
+        if (!titledTable && !TABLE.matcher(parts[2]).find() && !parts[2].matches("\\*\\*\\d[^\\n]*\\*\\*[^\\n]*"))
+            return answer;
+        int result = titledTable ? 4 : 2;
+        String intro = parts[0];
+        for (int i = 0; i < result; i += 2) parts[i] = parts[i+2];
+        parts[result] = intro;
+        return String.join("", parts);
     }
 
     private static final Pattern RATIO = Pattern.compile(
@@ -79,10 +107,24 @@ final class AnswerChecks {
         if (labels.size()>1) rates.add(labels);
     }
 
-    Issue issue(String answer) {
+    // A missing measurement alone cannot establish which way a mean would move.
+    // Limit this check to categorical claims, leaving conditional scenarios intact.
+    private static final Pattern MISSING_SHIFT = Pattern.compile(
+        "(?m)(?:^|[.;])\\h*(?:[-*] )?(?:(?:including|counting) )?(?:the )?(?:[\\d,]+ )?"
+        + "(?:missing|unobserved|unknown|null|unanswered|unrecorded) (?:values?|ones|measurements?|observations?|rows?|records?|readings?) "
+        + "(?:(?:are|were) (?:excluded|omitted|ignored) and )?(?:would|will) (?:raise|lower|increase|decrease) "
+        + "the (?:average|mean)(?: if (?:counted|included))?(?=\\.|\\h*$)");
+    private static final Pattern SCENARIO = Pattern.compile(
+        "(?i)\\b(?:assum\\w*|imput\\w*|what if|suppose|hypothetical\\w*|as zero|as \\d+|replace missing|fill missing)\\b");
+
+    Issue issue(String answer) { return issue(answer, ""); }
+
+    Issue issue(String answer, String request) {
         if (needsEvidence(answer)) return Issue.COUNTS;
-        if (rates.isEmpty()) return null;
         String plain = answer.toLowerCase(Locale.ROOT).replace("**","");
+        if (MISSING_SHIFT.matcher(plain).find() && !SCENARIO.matcher(request).find() && !SCENARIO.matcher(plain).find())
+            return Issue.MISSING_EFFECT;
+        if (rates.isEmpty()) return null;
         var gap = GAP.matcher(plain);
         while (gap.find()) {
             // Allow "Group A ... It trails Group B by ...", but never infer a subject from a prior paragraph.

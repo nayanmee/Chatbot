@@ -22,6 +22,10 @@ const java = {
     "clarificationAndSessionSurviveReconnect",
     "schemaHintsAreBoundedStructuralAndRunLocal",
     "discoveredColumnsCanStillNeedClarificationBeforeCombining",
+    "groupComparisonStillNeedsOneMeasure",
+    "handlesOtherUnitsAndNamingConventions",
+    "explicitOrPreviouslyResolvedMeasuresProceed",
+    "ignoresExpressionsLiteralsAndUnrelatedColumns",
   ],
   R6: [
     "compactionKeepsOriginalHistoryAndRecentTurns",
@@ -42,6 +46,10 @@ const java = {
     "listOnlyKeepsRequestedCaveatAlongsideTable",
     "blankFinalTextHasSpecificFailureAtBudgetLimit",
     "legacyToolTextIsExcludedFromHistoryAnswersAndFuturePrompts",
+    "prefacesFollowTheResultWithoutLosingCaveats",
+    "preservesUserOrderingAndUnknownMarkdown",
+    "missingMeasurementsCannotPredictTheMean",
+    "explicitScenariosAndUncertaintyStayIntact",
   ],
   S2: "secretsNeverReachTrace",
 };
@@ -69,7 +77,7 @@ export async function gates(suite, built) {
         if (!built) throw Error("Build failed");
         const start = Date.now();
         exec("mvn", ["-q", "test", "-Dmaven.test.failure.ignore=true"]);
-        for (const name of ["RunsTest", "UploadSettingsTest", "SqlTimeoutSettingsTest"]) {
+        for (const name of ["RunsTest", "UploadSettingsTest", "SqlTimeoutSettingsTest", "MeasureChoiceTest", "AnswerQualityTest"]) {
           const file = "target/surefire-reports/TEST-app." + name + ".xml";
           if (fs.statSync(file).mtimeMs < start - 10) throw Error("No fresh JUnit evidence for " + name);
           Object.assign(cases, JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind, file])));

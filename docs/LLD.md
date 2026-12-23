@@ -57,6 +57,7 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - Missing decision criterion → ask immediately. Uncertain fields → discover tables and columns first. Multiple plausible meanings for one concept → ask before reading rows.
 - SQL and preview require a `basis`. Use `specified` for an explicit request, `confirmed` for a user decision and `unique` for a single plausible match after schema discovery.
 - Missing basis, absent confirmation or no prior column discovery for `unique` → skip the read and return feedback. A concurrent description cannot qualify. Mixed tool batch with `ask_user` → dispatch only the first question.
+- One requested average or total + two competing fields in a simple query → replace the batch with `ask_user` before dispatch. Check the described columns, explicit qualifiers and prior confirmations first. Offer either field, both separately or a custom reply.
 - Keep up to 4,096 characters of recent table, column and type hints per active run. Drop them at completion or restart. Every new run discovers fresh schema through MCP.
 - Both fields required. Question up to 2,000 characters. Up to 12 distinct, nonblank single-line options of at most 500 characters each. Use `[]` for open questions.
 - Invalid arguments → tool feedback within the remaining call budget. A valid call stores the prompt and ordered options atomically. SSE and snapshots include the call ID.
@@ -90,7 +91,8 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
 - **Intent** · Apply the current request, confirmed meanings and compatible chat defaults. Check row meaning, units, boundaries and joins before combining fields.
 - **Clarification** · Validate the question and options. Pause for every well-formed request, including choices that combine similarly named fields. Return malformed calls to the model for correction.
-- **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts and conflicting percentage comparisons share one correction attempt within the remaining budget.
+- **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts, predicted effects of missing measurements on a mean and conflicting percentage comparisons share one correction attempt within the remaining budget.
+- **Presentation** · Put a clear table or bold numeric result ahead of a standalone field mapping or preference acknowledgement. Preserve caveats and explicit ordering instructions.
 - **SQL** · The backend sends the run's `sqlTimeoutSeconds` via `X-SQL-Timeout-Seconds` on MCP requests. MCP advertises and enforces that deadline per query (1–60 s, default 20 s). The model cannot set it. SQLite checks elapsed time every 1,000 VM instructions. Read-only authorization, 100 rows, 65,536 JSON bytes and the 256-byte `LIKE` pattern limit still apply.
 - **Model output** · Reject blank answers and DSML tool markup before Markdown formatting. Never run SQL from answer text. If correction fails or no calls remain, show a failure. Preserve older records and traces, show invalid answers as failed and omit them from chat memory.
 - **Presentation** · The model follows the requested format. Preserve the complete validated Markdown, including caveats and explanations alongside tables.

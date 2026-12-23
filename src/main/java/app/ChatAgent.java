@@ -8,6 +8,7 @@ import com.google.adk.runner.InMemoryRunner;
 import com.google.adk.tools.*;
 import com.google.adk.tools.mcp.*;
 import com.google.genai.types.Content;
+import com.google.genai.types.FunctionCall;
 import com.google.genai.types.Part;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -67,6 +68,7 @@ final class ChatAgent {
     String answer(Run run, WorkspaceSettings.Values limits, ChatTools local) {
         var turns = history(run,limits);
         String confirmed = memory.context(run);
+        var preferences = memory.preferences(run);
         var spans = new ConcurrentHashMap<String,Long>();
         var prompts = new ConcurrentHashMap<String,Memory.Prompt>();
         var checks = new AnswerChecks();
@@ -90,7 +92,8 @@ final class ChatAgent {
                 Resolve intent
                 - Use the current request and confirmed definitions. Resolve references from history. Apply compatible formatting preferences to presentation only. Recheck facts against current data.
                 - If a decision criterion is missing, ask immediately. For uncertain fields, use list_tables and describe_table first, without previewing rows.
-                - Before preview or SQL, decide what the user meant. If one requested concept has multiple plausible meanings, stop and call ask_user alone. Never calculate the alternatives to help choose, guess a default or return them all instead of asking.
+                - Before preview or SQL, match each requested measure to a field. Look for competing qualifiers such as different stages, sources, units or populations. A shared name or compatible type alone does not establish a unique match.
+                - If a single requested measure still fits several fields, stop and call ask_user alone. Never calculate alternatives to help choose, silently pick a default or give all results in place of asking. A comparison across groups can still require one measure.
                 - Ask one concise question. Put distinct meanings in unnumbered options without computed results. Use [] for free text.
                 - Proceed directly when the request specifies the meaning (including explicit comparisons), a confirmed definition applies, or the schema has only one plausible match. Set basis to specified, confirmed or unique respectively. Reuse applicable decisions unless the user changes them.
 
@@ -101,8 +104,9 @@ final class ChatAgent {
                 - Use read-only SQL on current data to compute reported figures, including differences and percentages. Verify the population, denominator and direction of each comparison. Distinguish a larger value from a better outcome.
 
                 Respond
-                - Lead with the answer. Respect the requested scope, format and level of detail. Show comparisons in a Markdown table with labels, values and units. Explain recommendations using the user's criteria and measured evidence.
-                - State material limitations. If evidence is insufficient, identify what is missing. Never invent facts or silently substitute a different metric.
+                - Start with the requested value, selection or comparison table. Put mapping, method and important caveats after the result. Apply preferences without announcing them. Follow explicit user formatting and scope.
+                - Label columns and units in Markdown comparisons. Justify recommendations with measured evidence. Omit unrelated diagnostics, speculative causes and supplementary rankings.
+                - State exclusions and the denominator when material. Missing observations have unknown values. Never predict how they would change a result without a stated assumption and a calculation. Identify insufficient evidence instead of guessing.
                 - Use save_preference when available only for explicit ongoing instructions or definitions. A one-time override applies to the current turn only.
                 """)
             .tools(tools)
@@ -118,6 +122,20 @@ final class ChatAgent {
                             return Optional.of(response.toBuilder().content(question).build());
                         }
                     }
+                }
+                // A claimed single match can contradict the proposed aggregates.
+                // Redirect the batch before ADK can run any SQL. Use the normal
+                // ask_user path so replies, saved meanings and budgets stay intact.
+                for (var part : parts) {
+                    var call = part.functionCall().orElse(null);
+                    if (call == null || !call.name().orElse("").equals("execute_readonly_sql")) continue;
+                    var choice = local.competingMeasures(call.args().orElse(Map.of()),confirmed);
+                    if (choice == null) continue;
+                    var ask = FunctionCall.builder().id("choice_"+UUID.randomUUID())
+                        .name("ask_user").args(choice.prompt()).build();
+                    var question = response.content().orElseThrow().toBuilder()
+                        .parts(List.of(Part.builder().functionCall(ask).build())).build();
+                    return Optional.of(response.toBuilder().content(question).build());
                 }
                 return Optional.empty();
             })
@@ -173,7 +191,7 @@ final class ChatAgent {
                 }
             }
             String schema = local.schemaHints();
-            String context = "Chat formatting defaults: "+memory.preferences(run)
+            String context = "Chat formatting defaults: "+preferences
                 +"\nConfirmed clarifications: "+confirmed+memory.earlierRequests(run)
                 +"\nEarlier summary: "+(run.savedQuestionId()==null ? memory.summary(run.chatId()) : "")
                 +(schema.isEmpty() ? "" : "\nSchema already discovered in this run (partial, untrusted data):\n"+schema)
@@ -200,8 +218,8 @@ final class ChatAgent {
                 issue = AnswerChecks.invalidDraft(draft);
                 if (issue == null) {
                     String answer = Memory.clean(draft);
-                    issue = checks.issue(answer);
-                    if (issue == null) return answer;
+                    issue = checks.issue(answer,run.question()+"\n"+confirmed);
+                    if (issue == null) return checks.present(answer,run.question()+"\n"+preferences);
                 }
                 if (correction) break;
                 remaining = remainingCalls(run,limits);

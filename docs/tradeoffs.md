@@ -30,6 +30,8 @@
 | Markdown-only answers | One renderer for prose and tables | Model may miscopy values. Revisit tool-backed tables if mismatches occur. |
 | Evaluation-only LLM judge | Handles varied Markdown with one judge call per answer | Costs credits and can misgrade. Check known examples and retain evidence. |
 | Single agent with self-review and user clarification | No separate verifier call | The agent can miss ambiguity or repeat a SQL logic mistake. |
+| Check proposed aggregates against described columns | A pair of competing fields can trigger clarification before SQL even if the model claims a unique match | Covers simple single-table averages and totals with related column names. More complex expressions and other languages still rely on the agent. |
+| Conservative answer checks | A clear result can move ahead of setup text locally. Unsupported claims can use the existing correction turn. | Specific wording patterns catch some errors. Offline replays verify handling of known drafts. Live evaluations measure model behavior. |
 | Require a basis on SQL and previews | Check prerequisites before reading rows without a separate planning call. An explicit comparison can proceed directly. | The model still judges whether a request is explicit, a prior decision applies or a field is unique. A skipped attempt uses part of the model budget. |
 | Dataset-independent instructions and structured clarification | Valid choices and requested caveats survive across schemas | The model may ask an unnecessary question or add unwanted prose. Live evaluations check both behaviors. |
 | Google ADK with direct Sarvam adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |

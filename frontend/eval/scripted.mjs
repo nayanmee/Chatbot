@@ -285,6 +285,83 @@ async function replayClarification(c, lab) {
   }
 }
 
+// Replay the live M1 failure. The provider declares a unique match and never asks the user.
+async function replayCompetingAverages(c, lab) {
+  const prompt = "Average response time per queue?";
+  const reply = "Use first_human_reply_seconds";
+  const options = ["Use first_bot_reply_seconds", reply, "Show both separately"];
+  const both = "SELECT queue, AVG(first_bot_reply_seconds), AVG(first_human_reply_seconds) FROM conversations GROUP BY queue";
+  const chosen = "SELECT queue, ROUND(AVG(first_human_reply_seconds), 2) FROM conversations GROUP BY queue ORDER BY queue";
+  const unsupported = "The unanswered ones are excluded and would raise the average if counted.";
+  const reference = JSON.parse(fixtures(lab.tmp, "reference", lab.base));
+  const queries = (s) => s.trace.filter((t) => t.name === "execute_readonly_sql");
+  const averages = (payload) => {
+    const data = JSON.stringify(payload).replaceAll("\\", "");
+    return [...data.matchAll(/\[\s*"?(\w+)"?,\s*(\d+(?:\.\d+)?)\s*\]/g)]
+      .map(([, queue, value]) => [queue, Number(value).toFixed(2)]);
+  };
+  const verified = (s) => {
+    const [query, extra] = queries(s);
+    if (extra || query?.status !== "COMPLETED" || !query.input.includes(chosen)) return false;
+    const result = new Map(averages(query.output));
+    return result.size === Object.keys(reference).length &&
+      Object.entries(reference).every(([queue, { mean }]) =>
+        result.get(queue) === mean.toFixed(2) && s.run.answer?.includes("|" + queue + "|" + mean.toFixed(2) + "|"));
+  };
+  const original = lab.simulate;
+  let draft = true;
+  lab.simulate = async (body) => {
+    const confirmed = body.messages.some((m) => m.role === "user" && m.content.includes("→ " + reply));
+    const result = body.messages.findLast((m) => m.role === "tool");
+    if (!confirmed)
+      return output(body, result ? sql(both, "unique") : tool("describe_table", { table: "conversations" }));
+    if (!result) return output(body, sql(chosen, "confirmed"));
+
+    // Echo the real MCP result on both the draft and correction turns.
+    const rows = averages(result.content);
+    if (!rows.length) throw Error("No queue averages in model context");
+    const table = "|Queue|Mean human reply (seconds)|\n|---|---:|\n" +
+      rows.map(([queue, value]) => "|" + queue + "|" + value + "|").join("\n");
+    const note = draft ? unsupported : "Missing reply times are excluded.";
+    draft = false;
+    return output(body, { content: table + "\n\n" + note });
+  };
+  try {
+    const chat = await lab.chat();
+    const { id } = await lab.submit(chat, prompt);
+    const paused = await lab.done(id);
+    c.check(
+      "Competing averages require a choice even when the model claims a unique match",
+      paused.run.status === "WAITING_FOR_USER" &&
+        isDeepStrictEqual(paused.pending?.options.toSorted(), options.toSorted()) &&
+        paused.trace.some((t) => t.name === "describe_table" && t.status === "COMPLETED") &&
+        !queries(paused).length,
+      paused.pending?.question || paused.run.status,
+    );
+    if (!paused.pending) return;
+    const answered = await lab.done(id, reply);
+    c.observe(answered);
+    c.check(
+      "Correct the unsupported missing-value claim in one turn with the original SQL evidence",
+      answered.run.id === id && verified(answered) && !answered.run.answer.includes(unsupported) &&
+        answered.run.answer.includes("Missing reply times are excluded.") &&
+        answered.trace.filter((t) => t.kind === "MODEL").length === 5,
+      answered.run.error || answered.run.answer,
+    );
+    if (answered.run.status !== "COMPLETED") return;
+    const saved = await lab.api("questions", { chatId: chat, question: prompt, runId: id });
+    const cli = await lab.cli(saved.id);
+    c.check(
+      "CLI rerun uses the confirmed measure without asking again",
+      cli.code === 0 && cli.snap.run.savedQuestionId === saved.id && verified(cli.snap) &&
+        !cli.snap.trace.some((t) => t.name === "ask_user") && cli.text === answered.run.answer,
+      cli.text,
+    );
+  } finally {
+    lab.simulate = original;
+  }
+}
+
 export async function replayDataErrors(c, lab) {
   if (lab.live) throw Error("Replays require the scripted transport");
   const dataset = await lab.upload(path.join(lab.tmp, "inputs", "boundary.db"));
@@ -321,6 +398,7 @@ export async function replayDataErrors(c, lab) {
       !second.answer.includes("trails"),
   );
   await replayClarification(c, lab);
+  await replayCompetingAverages(c, lab);
 }
 
 // Keep the actual MCP exchange intact. Pause one tool request before delivery.
