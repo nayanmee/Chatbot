@@ -20,6 +20,9 @@ export const choices = [
   "Share answered within five minutes",
 ];
 export const wide = "A".repeat(190);
+const bookSales = "List only the book SKUs and their units sold from paid purchases.";
+const salesTable = "|SKU|Units sold|\n|---|---:|\n|A|2|\n|C|3|";
+const salesDraft = salesTable + "\n\nMethod: Filtered paid purchases to Books, excluding Audio (SKU B).";
 const timing = {
   question: "Does the human response time already include time spent waiting for the bot?",
   options: ["Use human_seconds alone", "Use bot_seconds + human_seconds"],
@@ -73,6 +76,16 @@ export function script(lab) {
     const text = (content) => result({ content });
     if (holds.has(q)) await holds.get(q).promise;
     if (q === "Timeout") await sleep(4700);
+    if (q.startsWith(bookSales)) {
+      if (!done)
+        return result(
+          sql(
+            "SELECT category, sku, sum(units) FROM purchases JOIN products USING(sku) " +
+              "WHERE state='paid' GROUP BY category, sku ORDER BY sku",
+          ),
+        );
+      return text(salesDraft);
+    }
     if (q === "Which player has the most points?") {
       if (body.tools?.length) return result(tool("list_tables", {}));
       // The provider emitted a tool request as plain text on the answer-only call.
@@ -399,6 +412,26 @@ export async function replayDataErrors(c, lab) {
   );
   await replayClarification(c, lab);
   await replayCompetingAverages(c, lab);
+
+  // The same draft names an excluded SKU. Keep the note only when requested.
+  const store = await lab.upload(path.join(lab.tmp, "target", "ecommerce.db"));
+  for (const [prompt, expected] of [
+    [bookSales, salesTable],
+    [bookSales + " Include a method note naming the excluded category.", salesDraft],
+  ]) {
+    const calls = lab.requests.length;
+    const saved = await lab.done((await lab.submit(await lab.chat(store), prompt)).id);
+    c.observe(saved);
+    const queries = saved.trace.filter((t) => t.name === "execute_readonly_sql");
+    c.check(
+      prompt + " · exact answer with one query and two model calls",
+      saved.run.status === "COMPLETED" && saved.run.answer === expected &&
+        lab.requests.length === calls + 2 && queries.length === 1 &&
+        queries[0].status === "COMPLETED" &&
+        queries[0].output?.includes("[[Books, A, 2], [Audio, B, 3], [Books, C, 3]]"),
+      saved.run.error || saved.run.answer,
+    );
+  }
 }
 
 // Keep the actual MCP exchange intact. Pause one tool request before delivery.

@@ -50,6 +50,8 @@ const java = {
     "preservesUserOrderingAndUnknownMarkdown",
     "missingMeasurementsCannotPredictTheMean",
     "explicitScenariosAndUncertaintyStayIntact",
+    "onlyRequestedResultsRemainAcrossDatasets",
+    "requestedContextAndComplexAnswersSurvive",
   ],
   S2: [
     "secretsNeverReachTrace",

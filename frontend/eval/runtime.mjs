@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
-import { randomUUID as uuid } from "node:crypto";
+import { createHash, randomUUID as uuid } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 
@@ -254,6 +254,16 @@ export class Lab {
   snap(id) {
     return this.api("runs/" + id + "/snapshot");
   }
+  // Evaluation fixtures are small, local and mutated only between turns. A dataset
+  // ID alone survives replacement and cannot prove that earlier results still apply.
+  async fixtureVersion(chatId) {
+    const binding = (await this.api("bindings")).find((b) => b.chatId === chatId);
+    const id = binding?.datasetId;
+    if (!id || !/^[\w-]+$/.test(id)) return;
+    const file = path.join(this.dataset, id + ".db");
+    if (!fs.existsSync(file) || fs.existsSync(file + "-wal") || fs.existsSync(file + "-journal")) return;
+    return id + "/" + createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  }
   async done(id, reply) {
     let answered = false;
     return until(
@@ -264,7 +274,10 @@ export class Lab {
           await this.api("runs/" + id + "/reply", { callId: s.pending.callId, answer: reply });
           return;
         }
-        if (!["QUEUED", "RUNNING"].includes(s.run.status)) return s;
+        if (["QUEUED", "RUNNING"].includes(s.run.status)) return;
+        if (this.live && s.run.status === "COMPLETED" && !s.run.savedQuestionId)
+          s.fixtureVersion = await this.fixtureVersion(s.run.chatId);
+        return s;
       },
       this.live ? 135 : 15,
     );

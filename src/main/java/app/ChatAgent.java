@@ -106,6 +106,7 @@ final class ChatAgent {
 
                 Respond
                 - Start with the requested value, selection or comparison table. Put mapping, method and important caveats after the result. Apply preferences without announcing them. Follow explicit user formatting and scope.
+                - Apply "only" or "just" to the entire response. For a restricted list, return only qualifying items and requested columns, with labels and units. Do not name excluded items in a title, note or explanation. Add commentary only if requested.
                 - Label columns and units in Markdown comparisons. Justify recommendations with measured evidence. Omit unrelated diagnostics, speculative causes and supplementary rankings.
                 - State exclusions and the denominator when material. Missing observations have unknown values. Never predict how they would change a result without a stated assumption and a calculation. Identify insufficient evidence instead of guessing.
                 - Use save_preference when available only for explicit ongoing instructions or definitions. A one-time override applies to the current turn only.
@@ -220,7 +221,10 @@ final class ChatAgent {
                 if (issue == null) {
                     String answer = Memory.clean(draft);
                     issue = checks.issue(answer,run.question()+"\n"+confirmed);
-                    if (issue == null) return checks.present(answer,run.question()+"\n"+preferences);
+                    if (issue == null) {
+                        String result = AnswerChecks.scopedResult(answer,run.question());
+                        return checks.present(result,run.question()+"\n"+preferences);
+                    }
                 }
                 if (correction) break;
                 remaining = remainingCalls(run,limits);

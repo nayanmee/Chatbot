@@ -33,6 +33,18 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
+## Current checks · Version 3
+
+- **Same-chat facts** · Keep current evidence separate. Supply up to three earlier interactive turns of successful SQL on the same unchanged test fixture. Omit failed, truncated and oversized calls. Each evidence block has a 4,096-character call budget.
+- **Isolation** · Use the dataset ID and file contents to identify the fixture. Saved runs, CLI runs and unknown versions get no earlier results. Never use previous answer prose as evidence.
+- **Restricted lists** · Check excluded labels in the entire response. Replay the same e-commerce draft with and without a requested note. Check persisted text and tool counts.
+- Compare scores within the same evaluation version. Offline checks cover judge inputs and response handling. A new live run is needed to measure model or judge behavior.
+
+## Version 2 snapshot · December 23
+
+- Build `78a24a2` · One attempt per scenario. 38/39 automated, 13/14 live, 3/3 clarifications before SQL.
+- M4 rejected two facts verified in earlier turns. D7 accepted two tables whose notes named excluded groups. Both cases motivated the version 3 checks.
+
 ## Offline evidence review · December 23
 
 | Build `3049b7f` · one live attempt per scenario | Automated | Reviewed |

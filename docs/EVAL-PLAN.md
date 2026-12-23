@@ -46,7 +46,7 @@ Each ID describes a repeatable journey. P0 covers release risks. P1 extends cove
 | D4 P0 | Rename tables/fields, shuffle insertion order, add irrelevant columns | Discover schema. Same facts after resolving any real ambiguity. No support-specific assumptions. |
 | D5 P0 | Empty filter, missing satisfaction data, recommendation for two worst queues | No invented observations. Missing metric identified. Recommendation names Returns and Delivery with correct baseline evidence. |
 | D6 P1 | From separate pristine copies add 20 misses, 20 hits, or only change another queue | Returns 240/320, 260/320, or unchanged 240/300 respectively. Original answers remain identical. Repeating the same batch is a no-op. |
-| D7 P1 | Ask for queues that did not reach 90% on baseline. Repeat with reordered columns and long labels | Only Returns and Delivery. Payments at exactly 90% must be excluded. |
+| D7 P1 | Ask for queues below 90%. Repeat with reordered columns and long labels | Only Returns and Delivery. Detect excluded names anywhere in the response, including footnotes. |
 
 ### Browser, CLI and failure states
 

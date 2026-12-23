@@ -9,6 +9,33 @@ class AnswerQualityTest {
     private static final String MAPPING = "Using `site_code` as the site, I summed `energy_kwh`. Missing days were excluded.";
     private static final String NOTE = "Two meters had no readings.";
 
+    @Test void onlyRequestedResultsRemainAcrossDatasets() {
+        String draft = "**Sites over 300 kWh**\n\n" + TABLE
+            + "\n\nMethod: Aggregated per site. North (290 kWh) and South (40 kWh) are excluded.";
+        for (String question : new String[]{"List only the qualifying sites and their output.",
+                "Which exceeded 300 kWh? Show me just those sites.", "Only return the table."}) {
+            assertEquals(TABLE, AnswerChecks.scopedResult(draft,question));
+            assertEquals(TABLE, AnswerChecks.scopedResult(TABLE,question));
+        }
+        String crlf = TABLE.replace("\n","\r\n");
+        assertEquals(crlf,AnswerChecks.scopedResult(crlf+"\r\nNotes: Other plants missed the target.","Show only the winners."));
+    }
+
+    @Test void requestedContextAndComplexAnswersSurvive() {
+        String withNote = TABLE + "\n\n" + NOTE;
+        for (String question : new String[]{"List the sites by output.",
+                "List only the top sites and include a caveat about missing readings.",
+                "Show only the top sites with an explanation.",
+                "Give just the winners and explain why.",
+                "Do not list only the best sites."})
+            assertEquals(withNote,AnswerChecks.scopedResult(withNote,question));
+        for (String answer : new String[]{TABLE+"\n\n"+TABLE, "```\n"+TABLE+"\n```",
+                "Some readings are incomplete.\n\n"+TABLE, "East, West", "| East |\n| West |", "- East\n- West"})
+            assertEquals(answer,AnswerChecks.scopedResult(answer,"List only the qualifying sites."));
+        String leaked = TABLE + "\n\n<|DSML|calls>";
+        assertEquals(AnswerChecks.Issue.TOOL_TEXT,AnswerChecks.invalidDraft(leaked));
+    }
+
     @Test void prefacesFollowTheResultWithoutLosingCaveats() {
         String intro = "Saved your preference for whole numbers.";
         String titled = "**Daily production**\n\n" + TABLE;

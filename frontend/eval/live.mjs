@@ -33,6 +33,22 @@ function row(text, q) {
     .split("\n")
     .filter((line) => line.toLowerCase().includes(q.toLowerCase()) && line.includes("|"));
 }
+// Match the longest whole label first so an allowed name can contain an excluded one.
+export function excludedMentions(markdown, allowed, excluded) {
+  const normalize = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const banned = new Map(excluded.map((label) => [normalize(label), label]));
+  const names = [...allowed.map(normalize), ...banned.keys()]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^$()|[\]\\]/g, "\\$&"));
+  if (!names.length) return [];
+  const word = "[\\p{L}\\p{M}\\p{N}]";
+  const labels = new RegExp("(?<!" + word + ")(?:" + names.join("|") + ")(?!" + word + ")", "gu");
+  const found = new Set();
+  for (const [name] of normalize(markdown).matchAll(labels))
+    if (banned.has(name)) found.add(banned.get(name));
+  return [...found];
+}
 export function displayedPercent(line, expected) {
   // A count equal to the expected percentage cannot rescue a wrong, explicitly labeled rate.
   if (/\d\s*%/.test(line)) line = (line.match(/\d+(?:\.\d+)?\s*%/g) || []).join(" ");
@@ -163,7 +179,7 @@ async function turn(lab, c, chat, prompt, expected, opts = {}) {
     );
   if (opts.precision) precision(c, text, opts.precision);
   if (opts.ref) validateSLA(c, text, opts.ref);
-  if (expected) await c.grade(prompt, expected, text, { restatement: opts.restatement });
+  if (expected) await c.grade(prompt, expected, text);
   return { text, id: r.id, s, clarified };
 }
 const refFor = (lab, file) => JSON.parse(fixtures(lab.tmp, "reference", file || lab.base));
@@ -330,7 +346,7 @@ export async function runMemory(lab, c, id) {
       chat,
       "From now on show percentages with two decimal places.",
       "Confirm the new formatting preference. Restating the result is optional. If restated, Returns human SLA is 240/300 = 80.00%. The denominator includes 30 unanswered chats. No explanation required.",
-      { sql: false, restatement: prior.s },
+      { sql: false },
     );
     c.check(
       "Batch added once",
@@ -462,6 +478,8 @@ export async function runData(lab, c, id, focused = false) {
     }
   }
   if (id === "D7") {
+    const failing = Object.keys(ref).filter((name) => ref[name].pct < 90);
+    const passing = Object.keys(ref).filter((name) => ref[name].pct >= 90);
     for (const ds of ["support", await upload(lab, "long")]) {
       const r = await turn(
         lab,
@@ -477,6 +495,8 @@ export async function runData(lab, c, id, focused = false) {
           !row(r.text, "Payments").length &&
           !row(r.text, "Orders").length,
       );
+      const excluded = excludedMentions(r.text, failing, passing);
+      c.check("No excluded queues anywhere in the answer", excluded.length === 0, excluded.join(", "));
     }
   }
 }

@@ -72,8 +72,8 @@ const meta = {
   appHash: digest.digest("hex").slice(0, 12),
   mode: offline ? "offline" : focused ? "focused" : "full",
   focusId,
-  // Evidence-aware grades and stronger memory checks are a new comparison baseline.
-  schema: 2,
+  // Same-fixture SQL history and whole-answer scope checks change the scoring baseline.
+  schema: 3,
 };
 const suite = new Suite(dir, meta);
 if (resume) {
@@ -124,7 +124,7 @@ suite.save();
 try {
   let built = false;
   await stage("Build", async () => {
-    exec("node", ["--test", "frontend/eval/score.test.mjs"]);
+    exec("node", ["--test", "frontend/eval/score.test.mjs", "frontend/eval/scope.test.mjs"]);
     if (!focused) {
       if (!fs.existsSync("frontend/node_modules/.bin/vite")) exec("npm", ["--prefix", "frontend", "ci"]);
       exec("npm", ["--prefix", "frontend", "run", "build"]);

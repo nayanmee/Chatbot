@@ -4,7 +4,7 @@ import { catalog, Case, judgeEvidence, parseGrade } from "./suite.mjs";
 import { evidenceDigest, live, score, variants } from "./score.mjs";
 import { validateSLA, verifyRevenue, validateRecommendation, runMemory, hasPrecision } from "./live.mjs";
 import { spawnSync } from "node:child_process";
-import { Lab } from "./runtime.mjs";
+import { Lab, fixtures } from "./runtime.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -84,7 +84,7 @@ test("judge accepts one complete JSON verdict, ambiguous or broken output stays 
     assert.equal(parseGrade(bad).verdict, "REVIEW");
 });
 
-test("only the matching turn reaches the judge, with explicit same-chat restatements", () => {
+test("judge receives bounded same-chat SQL only for the same unchanged fixture", () => {
   const child = spawnSync(
     process.execPath,
     [
@@ -99,28 +99,70 @@ test("only the matching turn reaches the judge, with explicit same-chat restatem
       return { ok: true, json: async () => ({ choices: [{message: {content: '{}'}}] }) };
     };
     const c = new Case("M5", "test");
-    const snapshot = (id, chatId) => ({
-      run: {id, chatId, status: "COMPLETED", answer: "answer"},
-      trace: [{kind: "TOOL", name: "execute_readonly_sql", status: "COMPLETED", input: "sql", output: id}]
-    });
-    const prior = snapshot("first", "a");
-    c.observe(prior);
+    const sql = {kind:"TOOL", name:"execute_readonly_sql", status:"COMPLETED", input:"SELECT region FROM stations"};
+    const grade = async (id, chatId, version, extra = {}, answer = "answer") => {
+      c.observe({
+        fixtureVersion: version,
+        run: {id, chatId, question:"q", status:"COMPLETED", answer:"answer", ...extra},
+        trace: [
+          {...sql, output:id},
+          {...sql, output:"failed", status:"FAILED"},
+          {...sql, output:"[truncated]"},
+          {...sql, output:"too long".repeat(120)},
+          {...sql, name:"save_preference", output:"old format"},
+        ],
+      });
+      await c.grade("q","reference",answer);
+      const p = payloads.at(-1);
+      assert.equal(p.evidence?.calls[0]?.result, extra.status || answer!=="answer" ? undefined : id);
+      return p.earlierSql?.calls.map(t => t.result) || [];
+    };
+    assert.deepEqual(await grade("regions", "a", "v1"), []);
+    assert.deepEqual(await grade("count", "a", "v1"), ["regions"]);
+    assert.deepEqual(await grade("other", "b", "v1"), []);
+    assert.deepEqual(await grade("failed", "a", "v1", {status:"FAILED"}), []);
+    assert.deepEqual(await grade("wrong", "a", "v1", {}, "different"), []);
+    assert.deepEqual(await grade("saved", "a", "v1", {savedQuestionId:"s"}), []);
+    assert.deepEqual(await grade("cli", "a", "v1", {source:"CLI"}), []);
+    assert.deepEqual(await grade("names", "a", "v1"), ["regions","count"]);
+    assert.deepEqual(c.steps.at(-1).priorRunIds, ["regions","count"]);
+    assert.deepEqual(await grade("four", "a", "v1"), ["regions","count","names"]);
+    assert.deepEqual(await grade("five", "a", "v1"), ["count","names","four"]);
+    assert.deepEqual(await grade("updated", "a", "v2"), []);
+    assert.deepEqual(await grade("updated", "a", "v2"), []);
+    assert.deepEqual(await grade("unknown", "a", undefined), []);
     await c.grade("q", "reference", "answer");
-    c.observe(snapshot("second", "a"));
-    await c.grade("q", "reference", "answer", {restatement: prior});
-    c.observe(snapshot("third", "b"));
-    await c.grade("q", "reference", "answer", {restatement: prior});
-    c.observe(snapshot("fourth", "b"));
-    await c.grade("q", "reference", "different");
-    await c.grade("q", "reference", "answer");
-    assert.deepEqual(payloads.map(p => p.evidence?.calls[0]?.result), ["first","second","third",undefined,undefined]);
-    assert.deepEqual(payloads.map(p => p.priorForRestatement?.calls[0]?.result), [undefined,"first",undefined,undefined,undefined]);
+    assert.equal(payloads.at(-1).evidence, undefined);
+    assert.equal(payloads.at(-1).earlierSql, undefined);
     assert.ok(c.steps.filter(t => t.expected).every(t => t.status === "REVIEW"));
   `,
     ],
     { encoding: "utf8", env: { SARVAM_API_KEY: "offline-placeholder" } },
   );
   assert.equal(child.status, 0, child.stderr);
+});
+
+test("an in-place data change invalidates prior evidence even with the same fixture ID", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fixture-version-"));
+  try {
+    const lab = new Lab(tmp, true);
+    lab.api = async (route) => {
+      assert.equal(route, "bindings");
+      return [{chatId:"chat", datasetId:"support"}];
+    };
+    assert.equal(await lab.fixtureVersion("missing"), undefined);
+    const stamp = await lab.fixtureVersion("chat");
+    assert.ok(stamp);
+    lab.snap = async (id) => ({ run: { id, status: "COMPLETED", chatId: "chat" } });
+    assert.equal((await lab.done("first")).fixtureVersion, stamp);
+    assert.equal(fixtures(tmp, "mutate", lab.base, "misses"), "20");
+    const next = await lab.done("second");
+    assert.ok(next.fixtureVersion && next.fixtureVersion !== stamp);
+    fs.writeFileSync(lab.base + "-wal", "");
+    assert.equal(await lab.fixtureVersion("chat"), undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("combined precision is valid, units alone and conflicting precision are insufficient", () => {

@@ -49,11 +49,42 @@ final class AnswerChecks {
     private static final Pattern TABLE = Pattern.compile(
         "^\\|[^\\r\\n]+\\|\\h*\\R\\|(?:\\h*:?-+:?\\h*\\|){2,}+\\h*\\R\\|[^\\r\\n]+\\|");
 
+    private static final String OUTPUT_VERB = "(?:list|show|give|display|return|provide|output|report)";
+    private static final Pattern RESULT_ONLY = Pattern.compile(
+        "(?i)\\b(?:" + OUTPUT_VERB + "(?: me)? (?:only|just)|(?:only|just) " + OUTPUT_VERB
+        + "|(?:table|list) only|nothing else)\\b");
+    private static final Pattern EXTRA_REQUEST = Pattern.compile(
+        "(?i)\\b(?:explain\\w*|explanations?|why|reason\\w*|justif\\w*|caveats?|limitations?|notes?|commentary|"
+        + "method\\w*|assumptions?|rationale|breakdown|describe|discuss|how (?:you|did)|also|then|"
+        + "not only|(?:do not|don't) " + OUTPUT_VERB + ")\\b");
+    private static final Pattern TITLE = Pattern.compile("(?:\\*\\*.+\\*\\*|#{1,6} .+)");
+
+    // An explicit list-only request can drop surrounding commentary when the
+    // result is one unambiguous Markdown table. Never infer which rows qualify.
+    static String scopedResult(String answer, String request) {
+        if (!RESULT_ONLY.matcher(request).find() || EXTRA_REQUEST.matcher(request).find()) return answer;
+        if (answer.contains("```") || answer.contains("~~~")) return answer;
+        int start = answer.indexOf('|');
+        if (start < 0 || !TABLE.matcher(answer).region(start,answer.length()).find()) return answer;
+        String before = answer.substring(0,start).strip();
+        if (!before.isEmpty() && !TITLE.matcher(before).matches() && !PREFACE.matcher(before).find()) return answer;
+        int end = start;
+        while (end < answer.length() && answer.charAt(end)=='|') {
+            int nl = answer.indexOf('\n',end);
+            if (nl < 0) nl = answer.length();
+            if (!answer.substring(end,nl).stripTrailing().endsWith("|")) return answer;
+            end = Math.min(nl+1,answer.length());
+        }
+        // Keep multi-result answers and unrecognized list structures intact.
+        if (answer.indexOf('|',end)>=0) return answer;
+        return answer.substring(start,end).stripTrailing();
+    }
+
     String present(String answer, String request) {
         if (!PREFACE.matcher(answer).find() || ORDERED.matcher(request).find()) return answer;
         String[] parts = answer.splitWithDelimiters("\\r?\\n(?:[ \\t]*\\r?\\n)+", 4);
         if (parts.length < 3 || parts[0].length() > 500 || parts[0].contains("\n")) return answer;
-        boolean titledTable = parts.length >= 5 && parts[2].matches("(?:\\*\\*.+\\*\\*|#{1,6} .+)")
+        boolean titledTable = parts.length >= 5 && TITLE.matcher(parts[2]).matches()
             && TABLE.matcher(parts[4]).find();
         if (!titledTable && !TABLE.matcher(parts[2]).find() && !parts[2].matches("\\*\\*\\d[^\\n]*\\*\\*[^\\n]*"))
             return answer;
