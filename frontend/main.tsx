@@ -33,6 +33,7 @@ import {
 import { StrandArt, StrandMark } from "./StrandArt";
 import { Settings } from "./Settings";
 import "./style.css";
+import { ExecutionTrace, type Span } from "./ExecutionTrace";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -75,15 +76,6 @@ type Run = {
   savedQuestionId?: string;
 };
 type Question = { id: string; chatId: string; text: string; runId?: string };
-type Span = {
-  seq: number;
-  name: string;
-  status: string;
-  input: string;
-  output: string;
-  started: number;
-  ended: number;
-};
 type Snapshot = {
   run: Run;
   trace: Span[];
@@ -154,11 +146,6 @@ function Result({
       error(String(e));
     }
   }
-  const trace = snap?.trace ?? [];
-  const duration = Math.max(
-    1,
-    ...trace.map((t) => (t.ended ?? Date.now()) - t.started),
-  );
   return (
     <article
       className={
@@ -234,34 +221,7 @@ function Result({
           </button>
         )}
       </div>
-      <details>
-        <summary>
-          <Activity /> Execution details · {trace.length}{" "}
-          {trace.length === 1 ? "step" : "steps"}
-        </summary>
-        {trace.map((t) => (
-          <details className="step" key={t.seq}>
-            <summary>
-              {t.name} · {t.status.toLowerCase()}{" "}
-              {t.ended && " · " + (t.ended - t.started) + " ms"}
-            </summary>
-            <pre>
-              {t.input}
-              {"\n"}
-              {t.output}
-            </pre>
-            <i
-              style={{
-                width:
-                  Math.max(
-                    1,
-                    (100 * ((t.ended ?? Date.now()) - t.started)) / duration,
-                  ) + "%",
-              }}
-            />
-          </details>
-        ))}
-      </details>
+      <ExecutionTrace trace={snap?.trace ?? []} />
     </article>
   );
 }

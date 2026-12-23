@@ -59,7 +59,10 @@ for (const file of exec("git", [
   if (fs.existsSync(file)) digest.update(file).update(fs.readFileSync(file));
 }
 const ui = createHash("sha256");
-for (const file of ["main.tsx", "StrandArt.tsx", "Settings.tsx", "settings.css", "style.css", "index.html", "vite.config.mjs"])
+for (const file of [
+  "main.tsx", "StrandArt.tsx", "Settings.tsx", "settings.css",
+  "ExecutionTrace.tsx", "execution-trace.css", "style.css", "index.html", "vite.config.mjs",
+])
   ui.update(fs.readFileSync("frontend/" + file));
 const meta = {
   uiHash: ui.digest("hex").slice(0, 12),
@@ -148,6 +151,7 @@ try {
   }
   if (!focused) await stage("Local gates", async () => (await import("./gates.mjs")).gates(suite, built));
   if (built && !focused) {
+    await stage("Waterfall", () => exec("node", ["frontend/eval/waterfall.test.mjs"]));
     await stage("Browser", async () => {
       const { browserCases } = await import("./browser.mjs");
       await browserCases(suite, withLab, skip, stage);

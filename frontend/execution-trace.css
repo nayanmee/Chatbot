@@ -1,0 +1,373 @@
+.execution-trace {
+  --model: #b298ff;
+  --tool: #6bb9ff;
+  --wait: #fac572;
+  --failure: #ff8e9c;
+  --success: #67d9ad;
+  font-variant-numeric: tabular-nums;
+}
+.execution-trace summary::before,
+.execution-trace[open] summary::before {
+  content: none;
+}
+.execution-trace summary {
+  -webkit-tap-highlight-color: transparent;
+}
+.execution-trace :is(summary, button) {
+  scroll-margin-block: calc(var(--header) + 44px) 160px;
+}
+.execution-trace summary::-webkit-details-marker {
+  display: none;
+}
+.execution-trace > summary {
+  color: #a5bcff;
+  font-weight: 550;
+  gap: 8px;
+  flex-wrap: wrap;
+  line-height: 20px;
+}
+.execution-trace > summary:hover > span:first-of-type,
+.execution-trace .step summary:hover .trace-name span {
+  color: #dbe5ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.execution-trace .trace-chevron {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.2;
+}
+.execution-trace[open] > summary .trace-chevron,
+.execution-trace .step[open] .trace-chevron {
+  transform: rotate(90deg);
+}
+.trace-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+.trace-failed {
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: #ff65761a;
+  color: var(--failure);
+}
+.trace-panel,
+.trace-empty {
+  clear: both;
+  margin-top: 6px;
+  border: 1px solid #2d3342;
+  border-radius: 14px;
+  background: #11141d;
+  font-size: 13px;
+  line-height: 1.45;
+  container-type: inline-size;
+}
+.trace-empty {
+  padding: 14px;
+  color: var(--muted);
+}
+.trace-toolbar,
+.trace-legend,
+.trace-legend span,
+.trace-name,
+.trace-status,
+.trace-meta,
+.trace-field {
+  display: flex;
+  align-items: center;
+}
+.trace-toolbar {
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  min-height: 50px;
+}
+.trace-toolbar strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.trace-legend {
+  gap: 14px;
+  color: #b2bbcf;
+  font-size: 12px;
+}
+.trace-legend span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--model);
+}
+.trace-legend span:nth-child(2)::before {
+  background: var(--tool);
+}
+.trace-legend span:nth-child(3)::before {
+  background: var(--wait);
+}
+.trace-toolbar button {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 5px 10px;
+  color: #c8cede;
+  border: 1px solid #383e4c;
+  border-radius: 7px;
+}
+.trace-toolbar button[aria-pressed="true"] {
+  color: var(--failure);
+  border-color: #a35362;
+  background-color: #ff829018;
+}
+.execution-trace .trace-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 64px 63px 42%;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+.trace-header {
+  position: sticky;
+  top: var(--header);
+  z-index: 1;
+  background: #181c27;
+  min-height: 33px;
+  color: #abb3c6;
+  font-size: 11px;
+  border-top: 1px solid var(--border);
+}
+.trace-time {
+  grid-column: 3;
+  text-align: right;
+  white-space: nowrap;
+}
+.trace-track,
+.trace-axis {
+  position: relative;
+  margin-left: 10px;
+}
+.trace-axis {
+  display: flex;
+  justify-content: space-between;
+  white-space: nowrap;
+  height: 16px;
+}
+.trace-axis span:not(:first-child, :last-child) {
+  position: absolute;
+  transform: translateX(-50%);
+  left: 50%;
+}
+.trace-axis span:nth-child(2):not(:last-child) {
+  left: 25%;
+}
+.trace-axis span:nth-child(4) {
+  left: 75%;
+}
+@container (max-width: 310px) {
+  .trace-axis span:is(:nth-child(2), :nth-child(4)):not(:last-child) {
+    display: none;
+  }
+}
+.execution-trace .step {
+  --bar: var(--model);
+  --status: var(--wait);
+  padding: 0;
+  border-top: 1px solid #252937;
+}
+.step[data-kind="WAIT"] {
+  --bar: var(--wait);
+}
+.step[data-kind="TOOL"] {
+  --bar: var(--tool);
+}
+.step[data-status="COMPLETED"] {
+  --status: var(--success);
+}
+.step[data-status="FAILED"] {
+  --bar: var(--failure);
+  --status: var(--failure);
+  background: #ff6f8109;
+}
+.step:last-child,
+.step:last-child:not([open]) summary {
+  border-radius: 0 0 14px 14px;
+}
+.execution-trace .step summary {
+  min-height: 44px;
+  color: #d3daea;
+  font-size: 12px;
+}
+.execution-trace .step summary:focus-visible {
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+.step[open] summary,
+.step summary:hover {
+  background-color: #a0b0ff0c;
+}
+.trace-name {
+  gap: 8px;
+  padding: 9px 0;
+  color: #acc6ff;
+  font-size: 13px;
+  font-weight: 500;
+}
+.trace-name .trace-chevron {
+  color: var(--muted);
+}
+.trace-kind {
+  color: var(--bar);
+}
+.trace-status {
+  justify-content: end;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--status);
+}
+.trace-status svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+.trace-track {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, #2b3040 1px, transparent 1px) 0 0 / 25%
+    100%;
+  box-shadow: inset -1px 0 #2b3040;
+}
+.trace-bar {
+  position: absolute;
+  min-width: 3px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--bar);
+}
+.trace-detail {
+  margin: 0 12px 12px;
+  border: 1px solid #343a49;
+  border-radius: 10px;
+  background: #0d1018;
+}
+.trace-meta,
+.trace-field {
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font:
+    12px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  color: var(--muted);
+}
+.trace-meta {
+  border-radius: 9px 9px 0 0;
+  padding: 9px 13px;
+  background: #1b1f2b;
+}
+.trace-meta strong {
+  color: var(--status);
+  text-transform: capitalize;
+  font-weight: 550;
+}
+.trace-detail pre {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.trace-payload {
+  display: block;
+  padding: 6px 13px 13px;
+  border-top: 1px solid var(--border);
+}
+.trace-field {
+  margin-bottom: 3px;
+  font-weight: 600;
+  color: #bdc7de;
+}
+.trace-field button {
+  color: #a5bcff;
+  font-weight: 400;
+  padding: 6px;
+  margin-right: -6px;
+  gap: 5px;
+}
+.trace-field button svg {
+  width: 14px;
+  height: 14px;
+}
+.trace-detail p {
+  padding: 12px 13px;
+  margin: 0;
+  color: #c0c6d6;
+}
+.trace-payload code {
+  color: #dee4f2;
+  font:
+    12px/1.6 ui-monospace,
+    Menlo,
+    monospace;
+}
+.trace-payload[data-field="Error"] code {
+  color: #ffadb8;
+}
+@media (pointer: coarse) {
+  .trace-field button,
+  .trace-toolbar button {
+    min-height: 38px;
+  }
+}
+@container (max-width: 660px) {
+  .execution-trace .trace-grid {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 10px 12px;
+    gap: 7px;
+  }
+  .trace-header > :not(.trace-axis) {
+    display: none;
+  }
+  .trace-track,
+  .trace-axis {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .trace-name {
+    padding: 0;
+    gap: 6px;
+  }
+  .trace-track {
+    height: 10px;
+    background-color: #1f2331;
+  }
+  .trace-bar {
+    height: 6px;
+  }
+  .trace-meta {
+    font-size: 11px;
+  }
+  .trace-toolbar {
+    gap: 8px;
+    padding-inline: 12px;
+    justify-content: space-between;
+  }
+  .trace-legend {
+    gap: 9px;
+  }
+  .trace-toolbar button {
+    padding: 5px 7px;
+    margin: 0;
+  }
+}
+@container (max-width: 365px) {
+  .trace-toolbar strong {
+    display: none;
+  }
+  .trace-kind {
+    display: none;
+  }
+}
