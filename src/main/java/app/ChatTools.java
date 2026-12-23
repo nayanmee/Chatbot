@@ -1,21 +1,57 @@
 package app;
 
 import com.google.adk.tools.Annotations.Schema;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class ChatTools {
     private final Memory memory;
     private final RunStore.Run run;
     private static final Set<String> FORMATTING = Set.of("format", "precision", "units", "language");
+    private static final Pattern SUM = Pattern.compile("\\b([a-z]+)(_\\w+)\\s*\\+\\s*([a-z]+)\\2\\b");
+    private static final Pattern COMBINE = Pattern.compile("\\+|\\b(?:add|sum|combine|combined|plus|together)\\b");
+    private final Set<Set<String>> schemas = new HashSet<>();
+    private String rejected;
 
     ChatTools(Memory memory, RunStore.Run run) {
         this.memory = memory;
         this.run = run;
     }
 
-    @Schema(description="Pause to ask the user one clarification. Call alone.")
+    synchronized void observeSchema(Object payload) {
+        if (!(payload instanceof Map<?,?> result) || !(result.get("text_output") instanceof List<?> tables)) return;
+        for (var table : tables) {
+            if (!(table instanceof Map<?,?> t) || !(t.get("rows") instanceof List<?> rows)) continue;
+            var names = new HashSet<String>();
+            for (var row : rows)
+                if (row instanceof List<?> r && !r.isEmpty() && r.getFirst() instanceof String name)
+                    names.add(name.toLowerCase(Locale.ROOT));
+            schemas.add(names);
+        }
+    }
+
+    // Reject one invented A_unit + B_unit alternative only when the request singles
+    // out one qualifier and both columns were discovered together. Never supply a user reply.
+    synchronized boolean rejectSum(String id, String prompt) {
+        String request = run.question().toLowerCase(Locale.ROOT);
+        if (rejected != null || COMBINE.matcher(request).find()) return false;
+        var sum = SUM.matcher(prompt.toLowerCase(Locale.ROOT).replaceAll("[`\"*]", ""));
+        if (!sum.find()) return false;
+        var words = List.of(request.split("[^a-z0-9]+"));
+        String a = sum.group(1), suffix = sum.group(2), b = sum.group(3);
+        if (words.contains(a) == words.contains(b)) return false;
+        if (schemas.stream().noneMatch(names -> names.contains(a+suffix) && names.contains(b+suffix))) return false;
+        rejected = id;
+        return true;
+    }
+
+    synchronized boolean wasRejected(String id) { return id.equals(rejected); }
+
+    @Schema(description="Ask one clarification when the requested field or meaning remains ambiguous. Call alone.")
     public Map<String,Object> ask_user(@Schema(name="question") String question) {
         return null;
     }

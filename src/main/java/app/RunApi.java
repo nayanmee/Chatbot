@@ -59,9 +59,8 @@ final class RunApi implements AutoCloseable {
             if (answer == null) return;
             if (answer.isBlank()) throw new IllegalStateException();
             store.finish(run.id(), answer, null);
-        } catch (ChatAgent.UnverifiedCounts e) {
-            store.finish(run.id(), null,
-                "Could not verify the count ratio against the query results. Try asking for the underlying counts.");
+        } catch (ChatAgent.UnverifiedAnswer e) {
+            store.finish(run.id(), null, e.getMessage());
         } catch (RuntimeException e) {
             store.memory.failOpen(run.id());
             store.finish(run.id(), null, "Agent execution failed. Check model and MCP availability, then retry.");

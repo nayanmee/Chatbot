@@ -434,4 +434,45 @@ class RunsTest {
         assertFalse(checks.needsEvidence("105 of the 150 misses"));
         assertFalse(checks.needsEvidence("300 of 1,200 conversations"));
     }
+
+    @Test void onlyInventedSumsOfDiscoveredAlternativesGetOneReconsideration() {
+        var store = new RunStore(dir.resolve("state.db").toString());
+        var schema = Map.of("text_output",List.of(Map.of("rows",List.of(
+            List.of("email_seconds","",0),List.of("phone_seconds","",0)))));
+        String prompt = "Use phone_seconds alone or " + "`email_seconds + phone_seconds`?";
+        for (String question : List.of("Average phone delay?", "Average delay?", "Email and phone delay?",
+            "Combined phone delay?", "Average wait for phone customers?")) {
+            var run = store.accept(new RunStore.Request(UUID.randomUUID(),UUID.randomUUID(),question,
+                null,RunStore.Source.WEB)).run();
+            var tools = new ChatTools(store.memory,run);
+            assertFalse(tools.rejectSum("unknown",prompt));
+            tools.observeSchema(schema);
+            assertFalse(tools.rejectSum("meaning","Which field, phone_seconds or email_seconds?"));
+            assertFalse(tools.rejectSum("other","other_seconds + phone_seconds?"));
+            boolean specific = question.equals("Average phone delay?") || question.equals("Average wait for phone customers?");
+            assertEquals(specific,tools.rejectSum("first",prompt),question);
+            assertEquals(specific,tools.wasRejected("first"));
+            assertFalse(tools.rejectSum("second",prompt));
+        }
+    }
+
+    @Test void validatePercentagePointDirectionAndSizeAgainstOneQuery() {
+        var checks = new AnswerChecks();
+        checks.observe(Map.of("text_output", List.of(Map.of(
+            "columns",List.of("queue","total","pct_within_5min"),
+            "rows",List.of(List.of("Returns",300,80.0),List.of("Delivery",300,85.0))))));
+        String intro = "- **Delivery** is second worst at 85.0% — 45 misses, including 23 unanswered. ";
+        assertEquals(AnswerChecks.Issue.COMPARISON,checks.issue(intro+"It trails Returns by 5 percentage points."));
+        assertEquals(AnswerChecks.Issue.COMPARISON,checks.issue("Returns leads Delivery by 5 pp."));
+        assertEquals(AnswerChecks.Issue.COMPARISON,checks.issue("Delivery leads Returns by 6 percentage points."));
+        assertNull(checks.issue(intro+"It leads Returns by 5 percentage points."));
+        assertNull(checks.issue("Returns trails Delivery by 5 percentage points."));
+        assertNull(checks.issue("Neither leads Returns by 5 percentage points."));
+        assertNull(checks.issue("Delivery\n\nIt trails Returns by 5 percentage points."));
+        assertNull(checks.issue("Delivery trails Returns by 5 seconds."));
+        var other = new AnswerChecks();
+        other.observe(Map.of("text_output", List.of(Map.of("columns",List.of("name","pct_a","pct_b"),
+            "rows",List.of(List.of("A",20,40),List.of("B",30,30))))));
+        assertNull(other.issue("A leads B by 10 percentage points."));
+    }
 }
