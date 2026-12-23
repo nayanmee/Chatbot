@@ -7,10 +7,19 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 | Command | Coverage |
 |---|---|
 | `./evaluate.sh` | 39 scenarios, 52 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
-| `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests. |
-| `./evaluate.sh --resume=RUN_ID` | Resume an incomplete run with the same configuration. Include `--offline` for an offline run. Completed attempts stay unchanged. |
+| `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests and scripted D1/D5 error replays under U6. |
+| `./evaluate.sh --focused` | Only D1's five-row upload and D5's recommendation. One live attempt each. Local checks, no paid judge, browser or Docker. |
+| `./evaluate.sh --focused=D5` | Rerun only the recommendation. Use `--focused=D1` for only the boundary. |
+| `./evaluate.sh --resume=RUN_ID` | Resume with the original mode flag. Completed attempts stay unchanged. |
 | `./evaluate.sh --resume=RUN_ID --report` | Rebuild the HTML from recorded evidence without running tests. |
-| `node --test frontend/eval/score.test.mjs` | Check scoring, missing trials, review history and numeric comparisons. |
+| `node --test frontend/eval/score.test.mjs` | Check scoring, missing trials, temporary preferences, comparisons and request limits. |
+
+## Keeping costs down
+
+- Start offline. Run focused checks only when model behavior needs testing. Inspect the two responses and their SQL in the report.
+- Focused limits · six calls per prompt including synthesis, 2,048 output tokens per call, 16,000 bytes per request. Stop dispatching at 18,000 reported tokens for both prompts, 9,000 for one or when usage is missing. The last response can cross the token threshold.
+- Lower the limits with `EVAL_CALLS` and `EVAL_TOKENS`. Reaching a limit leaves visible gaps. A fresh run starts a new allowance.
+- Each mode writes a separate report. A focused pass covers the two selected answers only. A full run still requires all scheduled trials.
 
 ## Read the result
 
@@ -21,13 +30,27 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
-## After fixes · December 23
+## Latest results · December 23
+
+| Coverage | Evidence |
+|---|---|
+| Full run on `32901a0` | 37/39 scenarios (94.9%), 50/52 attempts, 32/34 required. Judge accepted 61/62 answers. D1 and D5 blocked release. |
+| Review | M2 kept the default correctly. D5 reversed a comparison despite a correct table. Swapping these two grades left the total unchanged. |
+| Offline on `97e8dab` | 24/24 scenarios, 29/29 attempts. Includes both failure replays against ADK and MCP. 15 Java and 10 evaluator tests passed. |
+| D1 live | First full-run trial paused to ask about adding bot time. After the fix, 299 and 300 seconds qualified, 2/5 = 40%. |
+| D5 live | Returns 80%, Delivery 85%. Checked the ranking, reasoning and all four rows against SQLite. |
+
+- The two live retests used the same app build. D1 used eight requests, leaving four before the shared cap blocked D5. The runner now reserves a final synthesis call within six calls per prompt. Only D5 was retried and used five calls.
+- 17 requests including the blocked attempt · 23,887 input and 3,171 output tokens · zero paid judge calls. No new full score.
+- M2 now supplies the earlier preference to the judge and checks for a changed setting locally. The paid judge has yet to rerun on the revised reference.
+
+## Previous results · December 23
 
 | Check | Result |
 |---|---|
 | Full run | 34/39 automatic, 36/39 after SQLite evidence review. All 9 UI/CLI and 8 reliability scenarios passed. |
 | Judge | 53/63 accepted. Six rejections lacked reference counts and two malformed grades needed review. Independent checks leave the raw judge acceptance rate unchanged. |
-| Follow-up on 008c57d | 3/3 affected prompts passed individually. No full rescore after these changes. |
+| Follow-up on 008c57d | 3/3 affected prompts passed individually before the next full run. |
 | Credit-free repeat on 008c57d | 24/24 including clean Compose startup. 13 Java tests passed. |
 
 - **M6** · Both saved meanings were correct. An aggregate ran before clarification. On retest the agent asked first, then computed 159.84 seconds.

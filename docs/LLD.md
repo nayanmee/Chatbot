@@ -36,5 +36,6 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - **Dataset navigation** · Show only server-confirmed chat bindings. Track the selected chat per dataset. Late acknowledgements clear only their own submitted draft. Unsent drafts remain in the tab until reload.
 - **Save** · Optional `runId` must identify a completed interactive turn matching chat and question. Snapshot confirmed meanings through that turn and up to four previous user requests. Text-only API saves use the current chat. Older saves keep their existing meanings.
 - **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
-- **Budget** · The last model dispatch cannot request tools. A draft with a count ratio absent from SQL evidence can request one correction in the same session within the remaining budget. Repeated unsupported counts produce a visible failure.
+- **Clarification** · If a proposed sum uses two parallel columns discovered together and the request names one qualifier, ask the model to reconsider once. Trace this as skipped. A remaining ambiguity goes to the user.
+- **Budget** · Reserve the last model dispatch for an answer. An unsupported count ratio or a contradictory percentage-point comparison gets at most one correction within the remaining budget. A repeated conflict produces a visible failure.
 - **List only** · Keep one Markdown table for explicit list-only requests. Preserve prose when explanation is requested or table boundaries are unclear.

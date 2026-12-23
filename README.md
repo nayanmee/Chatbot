@@ -68,8 +68,10 @@ The batch is idempotent. Use Maven clean to reset generated fixtures and build o
 After setup, install Chrome and start Docker for the packaging check. Export `SARVAM_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
 
 ```sh
-./evaluate.sh                    # Full suite, including paid model and judge calls
 ./evaluate.sh --offline          # Credit-free backend, CLI and browser tests
+./evaluate.sh --focused          # Two live data prompts, no paid judge, 12 calls maximum
+./evaluate.sh --focused=D5       # One live prompt, D1 or D5, six calls maximum
+./evaluate.sh                    # Full suite, including paid model and judge calls
 ```
 
 - [Results and interpretation](docs/EVALUATION.md) · [Scenario catalog](docs/EVAL-PLAN.md)

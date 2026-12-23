@@ -33,6 +33,8 @@
 | Explicit save_preference tool | Preferences survive history compaction without a separate extraction model | Requires validation and may add a tool round trip. |
 | Bounded user-request snapshot | Saved follow-ups can resolve recent references without replaying stale results | Older implicit references may still require clarification. |
 | Count-ratio check | A draft can recheck counts against current SQL before display | Additional latency within the original call cap. Numeric presence cannot prove the correct grouping or catch every error. |
+| Percentage comparisons | Check the direction and size of a stated gap against the SQL rows | Recognizes common English phrases with one explicit percentage column and distinct labels. Other phrasing can escape detection. |
+| Focused evaluation | Live data checks without paying to grade the rest of the suite | One sample per prompt. Inspect the explanation and keep the full evaluation score separate. |
 
 ## Lost UUID edge case
 
