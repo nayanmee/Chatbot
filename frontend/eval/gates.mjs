@@ -43,6 +43,7 @@ const java = {
     "scopeUsesValuesNotAliasesOrUnrelatedSentences",
     "countRejectsUnsupportedScopeButPreservesUnqualifiedReplies",
     "schemaDiscoveryChecksTheFullSizeAndKeepsRealNames",
+    "unrelatedQuestionAfterDiscoveryGetsAScopeExplanation",
     "ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes",
     "lastDispatchAfterClarificationIsReservedForAnAnswer",
     "toolTextOnFinalCallAfterClarificationFailsWithoutReplay",

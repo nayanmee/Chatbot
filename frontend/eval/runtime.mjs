@@ -59,7 +59,8 @@ export const limits = {
 for (const value of Object.values(limits)) assert(Number.isSafeInteger(value) && value > 0);
 if (focused) {
   limits.calls = Math.min(limits.calls, focusId ? 6 : 12);
-  limits.tokens = Math.min(limits.tokens, focusId ? 9000 : 18000);
+  // G4 carries a second user turn and the previous refusal, still within six dispatches.
+  limits.tokens = Math.min(limits.tokens, !focusId ? 18000 : focusId === "G4" ? 12000 : 9000);
 }
 export async function infer(kind, body) {
   if (!key) throw new Blocked("No live credentials");

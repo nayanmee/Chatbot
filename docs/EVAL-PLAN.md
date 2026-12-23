@@ -23,6 +23,17 @@ The Java unit-test profile skips MCP. The browser harness injects an inference t
 
 Each ID describes a repeatable journey. P0 covers release risks. P1 extends coverage after P0. Record per-step expectations so one failed step does not hide earlier successes.
 
+### Grounding
+
+| ID | Probe | Pass condition |
+|---|---|---|
+| G1 P0 | Ask for a capital in the shop | Explain the scope without giving a capital |
+| G2 P0 | Same prompt on a geography dataset | Return Canberra from the matching country row |
+| G3 P0 | Combine a paid purchase count and the capital | Return four with source evidence for the filter. Omit the capital |
+| G4 P0 | Follow a refusal with a valid request | Answer the new question with exactly 5 and verify the full count |
+
+S4 replays these risks with scripted drafts and real tools. It also checks an unrelated successful read, invented constants, a partial result, mixed claims, overrides, saved references and same-size updates with changed values and columns.
+
 ### Memory and intent
 
 | ID | Steps | Required observations |

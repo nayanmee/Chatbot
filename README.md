@@ -72,7 +72,7 @@ docker compose exec -T backend python3 demo/support.py batch /data/datasets/supp
 - Choose **Continue in new chat** on any completed rerun. This copies the earlier conversation and selected answer without calling the model.
 - If you saved Q5 of ten questions, the new chat contains Q1–Q4 and the selected Q5 answer. The original chat keeps all ten. Each chat can take its own follow-ups.
 
-Each new run can consume credits. Answer clarification prompts in the terminal. To recover a request after a disconnect, use `./run-question SAVED_ID REQUEST_UUID` with the printed request UUID. Omit it for a new execution.
+Each new run can consume credits. Answer clarification prompts in the terminal. If input closes while a reply is pending, the CLI exits with code 2 and prints a resume command. To recover a request after a disconnect, use `./run-question SAVED_ID REQUEST_UUID` with the printed request UUID. Omit it for a new execution.
 
 ## Setup
 
@@ -113,7 +113,8 @@ After setup, install Chrome and start Docker for the packaging check. Export `SA
 ```sh
 ./evaluate.sh --offline          # Credit-free backend, CLI and browser tests
 ./evaluate.sh --focused          # Two live data prompts, no paid judge, 12 calls maximum
-./evaluate.sh --focused=D5       # One live prompt, D1 or D5, six calls maximum
+./evaluate.sh --focused=D5       # One recommendation check, six calls maximum
+./evaluate.sh --focused=G1       # One grounding case, G1 through G4, six calls maximum
 ./evaluate.sh                    # Full suite, including paid model and judge calls
 ```
 

@@ -9,20 +9,21 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 | Command | Coverage |
 |---|---|
-| `./evaluate.sh` | 39 scenarios, 52 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
+| `./evaluate.sh` | 43 scenarios, 56 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
 | `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests, a scripted D1 clarification and a D5 comparison error replay under U6. |
 | `./evaluate.sh --focused` | Only D1's five-row upload and D5's recommendation. One live attempt each. Local checks, no paid judge, browser or Docker. |
 | `./evaluate.sh --focused=D5` | Rerun only the recommendation. Use `--focused=D1` for only the boundary. |
+| `./evaluate.sh --focused=G1` | Choose G1–G4 to test refusal, supported answer, mixed scope or recovery after refusal. One scenario per command, no judge. |
 | `./evaluate.sh --resume=RUN_ID` | Resume with the original mode flag. Completed attempts stay unchanged. |
-| `./evaluate.sh --resume=RUN_ID --report` | Rebuild the HTML from recorded evidence without running tests. |
-| `node --test frontend/eval/score.test.mjs` | Check scoring, missing trials, temporary preferences, comparisons and request limits. |
+| `./evaluate.sh --resume=RUN_ID --report` | Rebuild the HTML from the same report schema without running tests. Open archived HTML directly for older versions. |
+| `node --test frontend/eval/score.test.mjs frontend/eval/scope.test.mjs` | Check scoring, missing trials, temporary preferences, comparisons and request limits. |
 
 ## Keeping costs down
 
-- Start offline. Run focused checks only when model behavior needs testing. Inspect the two responses and their SQL in the report.
-- Focused limits · six calls per prompt including synthesis, 2,048 output tokens per call, 16,000 bytes per request. Stop dispatching at 18,000 reported tokens for both prompts, 9,000 for one or when usage is missing. The last response can cross the token threshold.
+- Start offline. Run focused checks only when model behavior needs testing. Inspect the responses and their SQL in the report.
+- Focused limits · six calls per selected case including synthesis and follow-ups, 2,048 output tokens per call, 16,000 bytes per request. Stop dispatching at 18,000 reported tokens for the D1/D5 pair, 12,000 for the two-turn G4 case, 9,000 for other single cases or when usage is missing. The last response can cross the token threshold.
 - Lower the limits with `EVAL_CALLS` and `EVAL_TOKENS`. Reaching a limit leaves visible gaps. A fresh run starts a new allowance.
-- Each mode writes a separate report. A focused pass covers the two selected answers only. A full run still requires all scheduled trials.
+- Each mode writes a separate report. A focused pass covers only its selected cases. A full run still requires all scheduled trials.
 
 ## Read the result
 
@@ -33,7 +34,14 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
-## Current checks · Version 3
+## Current checks · Version 4
+
+- **Functional** · Offline scenarios passing across required clients and viewports.
+- **Completion and correctness** · Score each against all planned live turns. Missing replies stay in the denominator.
+- **Grounding** · Five live turns across G1–G4. Inspect refusals on G2 and the second G4 turn for false positives. Offline runs leave live dimensions untested.
+- **Scoring** · Missing trials and explicit NOT RUN results prevent a complete run. Judge acceptance counts original submissions. Calibration uses nine controls.
+- **Answer checks** · Bind percentages, counts, recommendations and revenue to their labels. Verify clarification choices, source run IDs, rerun results and SQL evidence.
+- **Browser and CLI** · Check the fresh branch answer on screen, a saved retry after a lost acknowledgement, an explicit pending-input exit and a reply from a second client.
 
 - **Same-chat facts** · Keep current evidence separate. Supply up to three earlier interactive turns of successful SQL on the same unchanged test fixture. Omit failed, truncated and oversized calls. Each evidence block has a 4,096-character call budget.
 - **Isolation** · Use the dataset ID and file contents to identify the fixture. Saved runs, CLI runs and unknown versions get no earlier results. Never use previous answer prose as evidence.

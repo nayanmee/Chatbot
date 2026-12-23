@@ -49,7 +49,7 @@ class AnswerQualityTest {
         var page = Map.of("columns",List.of("name","type"),
                 "rows",List.of(List.of("task_description","TEXT"), List.of("risk_assessment","REAL")),
                 "truncated",true,"total",101,"nextOffset",2);
-        var fields = new AnswerChecks();
+        var fields = new AnswerChecks("List the columns of sqlitemetrics.","");
         fields.completed("describe_table",Map.of("table","sqlitemetrics"),Map.of("text_output",List.of(page)));
         assertNull(fields.fallback("sqlitemetrics has 101 columns."));
         assertTrue(fields.fallback("sqlitemetrics has 2 columns.").contains("101 columns"));
@@ -58,6 +58,13 @@ class AnswerQualityTest {
         assertNull(fields.fallback(names));
         assertEquals("token count",Memory.clean("token count"));
         assertFalse(Memory.clean("Authorization: Bearer synthetic-credential").contains("synthetic"));
+    }
+
+    @Test void unrelatedQuestionAfterDiscoveryGetsAScopeExplanation() {
+        var question = new AnswerChecks("Who invented the transistor?","");
+        question.completed("list_tables",Map.of(),Map.of("text_output",List.of(Map.of(
+            "columns",List.of("name"),"rows",List.of(List.of("meters"),List.of("readings"))))));
+        assertEquals(AnswerChecks.SCOPE,question.fallback("The meters and readings tables lack this information."));
     }
 
     @Test void onlyRequestedResultsRemainAcrossDatasets() {

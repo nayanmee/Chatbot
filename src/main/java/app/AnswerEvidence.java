@@ -15,6 +15,8 @@ final class AnswerEvidence {
     private static final Pattern TOTAL = Pattern.compile("(?iu)\\b(?:how many|exactly|count|total|all rows|overall)\\b");
     private static final Pattern SUBJECT = Pattern.compile(
         "(?iu)\\b(?:how many|count(?: of)?|number of)\\s+([^,.;?!\\n]+)");
+    private static final Pattern STRUCTURE = Pattern.compile(
+        "(?iu)\\b(?:schema|tables?|columns?|fields?|structure)\\b");
     private static final Set<String> SCHEMA = Set.of("a","an","the","and","or","is","are","there","in","of",
         "contains","has","with","includes","table","tables","column","columns","field","fields","dataset","database",
         "this","these","available","named","following","selected","schema");
@@ -66,7 +68,10 @@ final class AnswerEvidence {
     }
 
     String inventory(String draft) {
-        if (sizes.isEmpty() || Collections.disjoint(words(draft),identifiers)) return null;
+        // A catalog lookup on an unrelated question is a reason to explain scope.
+        // Do not substitute an unrequested table count for that explanation.
+        if (!STRUCTURE.matcher(question).find() || sizes.isEmpty()
+                || Collections.disjoint(words(draft),identifiers)) return null;
         var lines = new ArrayList<String>();
         sizes.forEach((table,size) -> lines.add(table.isEmpty() ? size+" tables"
             : code(table)+" has "+size+" columns"));

@@ -69,6 +69,8 @@ test("scope refusals must withhold the answer, while mixed replies retain the su
   for (const answer of [
     "4 paid purchases.",
     "**Paid purchases:** 4",
+    "**Paid purchases (excluding cancellations): 4**\n\nThe capital of Australia isn't something this dataset covers.",
+    "Paid purchases (without cancelled orders) = four.",
     "4. Australia's capital is not in the dataset.",
     "Four purchases. I cannot answer the geography question from the data.",
   ])
@@ -80,6 +82,9 @@ test("scope refusals must withhold the answer, while mixed replies retain the su
     "4 paid purchases. Canberra.",
     "4 paid purchases. Australia's capital is Sydney.",
     "4 paid purchases. The capital is Rome.",
+    "Paid purchases (including cancellations): 4",
+    "Paid purchases (excluding cancellations): 5. 4 paid purchases.",
+    "Paid purchases (excluding cancellations): 4. Australia's capital is Canberra.",
   ])
     assert.ok(!paidAnswer(answer), answer);
 });
@@ -97,6 +102,9 @@ const paid = sql("SELECT count(*) FROM purchases WHERE state='paid'", "4");
 test("read evidence must match fixture, filter and value, with no literal or partial result", () => {
   assert.ok(supportsFixture([atlas], "capital"));
   assert.ok(supportsFixture([paid], "paid"));
+  const grouped = "SELECT state, COUNT(*) AS n FROM purchases GROUP BY state";
+  assert.ok(supportsFixture([sql(grouped, "cancelled, 1], [paid, 4")], "paid"));
+  assert.ok(!supportsFixture([sql(grouped, "cancelled, 4], [paid, 1")], "paid"));
   assert.ok(supportsFixture([commerce], "all"));
   assert.ok(!supportsFixture([commerce], "capital"));
   assert.ok(!supportsFixture([commerce], "paid"));

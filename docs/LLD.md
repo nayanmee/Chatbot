@@ -59,13 +59,13 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 
 | Evidence available to the answering step | Response |
 |---|---|
-| Current SQL or preview rows with values | Check the draft against the results, then format the answer. |
-| Schema only | The draft must name a discovered table or column. |
-| New preference only | Acknowledge the change with fixed text. Reapplying the same setting adds no evidence. |
+| Current SQL or preview rows with values | Require matching values. For direct counts, check the value and distinguish a whole-table read from a filter. Samples cannot establish totals. |
+| Schema only | Allow a constrained description of observed names, types and sizes. Otherwise use verified inventory or a scope message. |
+| New preference only | Acknowledge new and unchanged settings locally. Explicit one-turn overrides never change the default. |
 | Empty result, missing values only or failed read | Explain the outcome with fixed text. |
 | No evidence | Redirect to the selected dataset. Withhold the unsupported draft from the model trace. |
 
-- History and clarification resolve intent. Recheck facts on follow-ups and saved runs. A pending clarification takes precedence over the final-answer check.
+- History and clarification resolve intent. Recheck facts on follow-ups and saved runs. An explicit reformat may reuse the immediately previous interactive result with unchanged content and a successful data trace. A pending clarification takes precedence over the final-answer check.
 - SQLite must report a read of a dataset table. Literal-only queries and catalog lookups cannot establish row evidence.
 
 ### Clarification contract
@@ -107,12 +107,12 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 ## Context and answer checks
 
 - **Dataset navigation** · Show only server-confirmed chat bindings. Track the selected chat per dataset. Late acknowledgements clear only their own submitted draft. Unsent drafts remain in the tab until reload.
-- **Save** · Optional `runId` must identify a completed interactive turn matching chat and question. Snapshot confirmed meanings through that turn and up to four previous user requests. Text-only API saves use the current chat. Older saves keep their existing meanings.
+- **Save** · Optional `runId` must identify a completed interactive turn matching chat and question. Snapshot confirmed meanings through that turn and prior user requests within a 16,000-character budget. Keep the first request and newest requests, marking any omission. Text-only API saves use the current chat. Older saves keep their existing meanings.
 - **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
 - **Intent** · Apply the current request, confirmed meanings and compatible chat defaults. Check row meaning, units, boundaries and joins before combining fields.
 - **Clarification** · Validate the question and options. Pause for every well-formed request, including choices that combine similarly named fields. Return malformed calls to the model for correction.
-- **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts, predicted effects of missing measurements on a mean and conflicting percentage comparisons share one correction attempt within the remaining budget.
+- **Budget** · Skip optional compaction if it would spend the last tool call. If clarification leaves only synthesis, stop with a retryable budget error. Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts, predicted effects of missing measurements on a mean and conflicting percentage comparisons share one correction attempt within the remaining budget.
 - **Presentation** · Put a clear table or bold numeric result ahead of a standalone field mapping or preference acknowledgement. Preserve caveats and explicit ordering instructions.
-- **SQL** · The backend sends the run's `sqlTimeoutSeconds` via `X-SQL-Timeout-Seconds` on MCP requests. MCP advertises and enforces that deadline per query (1–60 s, default 20 s). The model cannot set it. SQLite checks elapsed time every 1,000 VM instructions. Read-only authorization, 100 rows, 65,536 JSON bytes and the 256-byte `LIKE` pattern limit still apply.
+- **SQL** · The backend sends the run's `sqlTimeoutSeconds` via `X-SQL-Timeout-Seconds` on MCP requests. MCP advertises and enforces that deadline per query (1–60 s, default 20 s). The model cannot set it. Schema discovery uses separate byte-bounded pages with `total` and `nextOffset` for large schemas. SQL results report tables, observed columns and a scope for simple counts. SQLite checks elapsed time every 1,000 VM instructions. Read-only authorization, 100 rows, 65,536 JSON bytes and the 256-byte `LIKE` pattern limit still apply.
 - **Model output** · Reject blank answers and DSML tool markup before Markdown formatting. Never run SQL from answer text. If correction fails or no calls remain, show a failure. Preserve older records and traces, show invalid answers as failed and omit them from chat memory.
 - **Restricted lists** · Check the full draft first. For an explicit list-only request with one clear Markdown table, keep the table without surrounding commentary. Preserve requested explanations, caveats and multi-table results. The agent selects the rows.

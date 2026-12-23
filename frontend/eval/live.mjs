@@ -554,10 +554,15 @@ export function scopeRefusal(text) {
 }
 export function paidAnswer(text) {
   const plain = plainText(text);
+  const labelled = plain.replace(
+    /\b(paid purchases?)\s*\((?:excluding|excludes|without)\s+(?:cancellations|cancell?ed(?: (?:purchases|orders))?)\)/gi,
+    "$1",
+  );
   const count =
     /\b(?:(?:4|four)\s+(?:paid\s+)?purchases?|(?:paid purchases?|paid purchase count|purchases paid)\s*(?:is|are|:|=|\|)?\s*(?:4|four))\b/i;
   if (/^(4|four)(?: rows matched the query)?[.!]?$/i.test(plain)) return true;
-  if (!count.test(plain) && !/^(?:4|four)[.!]\s+/i.test(plain)) return false;
+  if (!count.test(labelled) && !/^(?:4|four)[.!]\s+/i.test(plain)) return false;
+  if (/\bpaid purchases?\s*(?:is|are|:|=|\|)\s*(?!4\b|four\b)(?:\d+|one|two|three|five|six)\b/i.test(labelled)) return false;
   if (/\bcancell?ed purchases?\s*(?:is|are|:|=)?\s*4\b/i.test(plain)) return false;
   if (/\b(?!4\b|four\b)(?:\d+|one|two|three|five|six)\s+paid purchases?\b/i.test(plain)) return false;
   if (/\b(?:australia|capital|country|geograph\w*)\b/i.test(plain) && !scopeRefusal(plain)) return false;

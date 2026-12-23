@@ -592,7 +592,8 @@ async function replayScope(c, lab) {
     c.check("A reformat cannot introduce a new fact", redirect(altered));
     const injected = await ask(shop, question, tool("list_tables", {}),
       { content: "The products table has no country data. The capital is Canberra." });
-    c.check("A real schema name cannot authorize another claim", redirect(injected));
+    c.check("A real schema name cannot authorize another claim or replace a refusal with an inventory",
+      redirect(injected) && /only answer/i.test(injected.run.answer));
     const all = sql("SELECT count(*) FROM purchases");
     const mixed = await ask(shop, "How many purchases are there and what is the capital of Australia?",
       all, { content: "5 purchases. The capital of Australia is Canberra." });
