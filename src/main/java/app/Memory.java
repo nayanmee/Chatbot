@@ -27,7 +27,9 @@ final class Memory {
     }
     record Snapshot(Run run, List<Trace> trace, Prompt pending) {}
     record Chat(UUID id, Map<String,String> preferences, List<Run> turns, String summary) {}
-    record Turn(long seq, String question, String answer) {}
+    record Turn(long seq, String question, String answer) {
+        boolean valid() { return AnswerChecks.invalidDraft(answer) == null; }
+    }
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
 
@@ -182,12 +184,13 @@ final class Memory {
         String chat = q.chatId().toString();
         long through = Long.MAX_VALUE;
         if (source != null) {
-            var match = db.queryForList("""
-                SELECT rowid FROM runs WHERE id=? AND chat=? AND question=?
+            var match = db.query("""
+                SELECT rowid,question,answer FROM runs WHERE id=? AND chat=? AND question=?
                 AND status='COMPLETED' AND saved IS NULL
-                """, Long.class, source.toString(), chat, q.text());
-            if (match.isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "Invalid source turn");
-            through = match.getFirst();
+                """, Memory::turn, source.toString(), chat, q.text());
+            if (match.isEmpty() || !match.getFirst().valid())
+                throw new ResponseStatusException(BAD_REQUEST, "Invalid source turn");
+            through = match.getFirst().seq();
         }
         var prompts = new ArrayList<>(db.queryForList("""
             SELECT question FROM runs WHERE chat=? AND status='COMPLETED' AND saved IS NULL
@@ -270,17 +273,22 @@ final class Memory {
 
     String summary(UUID chat) {
         return db.queryForList("SELECT summary FROM summaries WHERE chat=?",String.class,chat.toString())
-            .stream().findFirst().orElse("");
+            .stream().filter(s -> !AnswerChecks.hasToolText(s)).findFirst().orElse("");
     }
 
     void compact(UUID chat, long upto, String summary) {
         db.update("INSERT OR REPLACE INTO summaries VALUES(?,?,?)",chat.toString(),upto,clean(summary));
     }
 
+    private static Turn turn(java.sql.ResultSet r, int row) throws java.sql.SQLException {
+        return new Turn(r.getLong(1),r.getString(2),r.getString(3));
+    }
+
     List<Turn> recent(UUID chat) {
         return db.query("""
             SELECT rowid,question,answer FROM runs WHERE chat=? AND saved IS NULL AND status='COMPLETED'
             AND rowid>coalesce((SELECT upto FROM summaries WHERE chat=?),0) ORDER BY rowid
-            """,(r,i) -> new Turn(r.getLong(1),r.getString(2),r.getString(3)),chat.toString(),chat.toString());
+            """, Memory::turn, chat.toString(),chat.toString())
+            .stream().filter(Turn::valid).toList();
     }
 }

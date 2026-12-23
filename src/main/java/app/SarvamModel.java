@@ -3,6 +3,7 @@ package app;
 import com.google.adk.models.*;
 import com.google.adk.models.chat.ChatCompletionsHttpClient;
 import com.google.adk.models.chat.ChatCompletionsClient;
+import com.google.genai.types.Content;
 import com.google.genai.types.HttpOptions;
 import io.reactivex.rxjava3.core.Flowable;
 import io.reactivex.rxjava3.schedulers.Schedulers;
@@ -68,19 +69,35 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
             @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
                 // Reserve the last dispatch for synthesis. Another tool request could
                 // otherwise consume the entire budget with no turn left for an answer.
-                if (calls.decrementAndGet()==0) {
+                int left = calls.decrementAndGet();
+                if (left==1) {
+                    request = request.toBuilder().appendInstructions(List.of(
+                        "This is the last opportunity to use tools. Prioritize the calculation needed "
+                        + "for the user's question. The next call can only write an answer.")).build();
+                } else if (left==0) {
                     var last = request.toBuilder().tools(Map.of());
                     request.config().ifPresent(c -> last.config(c.toBuilder().tools(List.of()).build()));
                     request = last.appendInstructions(List.of(
-                        "This is the final call. Answer from verified results for the current request. "
-                        + "If evidence is insufficient, explain the limitation without guessing.")).build();
+                        "This is the final call. Tools are disabled. Return only a Markdown answer, never "
+                        + "tool calls or their arguments. Use verified results for the current request. "
+                        + "If evidence is insufficient, explain what is missing without guessing.")).build();
                 }
-                return invoke(request, memory, run, kind);
+                // A correction reuses the ADK session. Keep genuine tool calls and results,
+                // but do not send a rejected text payload back as an example to imitate.
+                var contents = request.contents().stream().map(SarvamModel::safeContext).toList();
+                return invoke(request.toBuilder().contents(contents).build(), memory, run, kind);
             }
             @Override public BaseLlmConnection connect(LlmRequest request) {
                 return SarvamModel.this.connect(request);
             }
         };
+    }
+
+    private static Content safeContext(Content content) {
+        if (content.role().orElse("").equals("model") && AnswerChecks.hasToolText(ChatAgent.visible(content))
+                && content.parts().orElse(List.of()).stream().noneMatch(p -> p.functionCall().isPresent()))
+            return ChatAgent.message("model","[Invalid tool request omitted]");
+        return content;
     }
 
     private Flowable<LlmResponse> invoke(LlmRequest request, Memory memory, java.util.UUID run, String kind) {
@@ -104,7 +121,9 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                                 .map(f -> f.name().orElse("tool")).toList();
                             return tools.isEmpty() ? ChatAgent.visible(c) : "Requested "+tools;
                         }).orElse("");
-                        memory.end(span,"COMPLETED",tokens+output);
+                        var invalid = AnswerChecks.invalidDraft(output);
+                        if (invalid == null) memory.end(span,"COMPLETED",tokens+output);
+                        else memory.end(span,"FAILED",tokens+invalid.failure);
                     });
             },
             Semaphore::release, true).subscribeOn(waits).toFlowable();

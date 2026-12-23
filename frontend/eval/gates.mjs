@@ -22,6 +22,10 @@ const java = {
     "branchRestoresEarlierTurnsWithFreshAnswerAndIndependentMemory",
     "ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes",
     "lastDispatchAfterClarificationIsReservedForAnAnswer",
+    "toolTextOnFinalCallAfterClarificationFailsWithoutReplay",
+    "toolTextGetsAtMostOneCorrectionBeforeMarkdownFormatting",
+    "blankFinalTextHasSpecificFailureAtBudgetLimit",
+    "legacyToolTextIsExcludedFromHistoryAnswersAndFuturePrompts",
   ],
   S2: "secretsNeverReachTrace",
 };

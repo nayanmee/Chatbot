@@ -47,8 +47,9 @@ final class ChatAgent {
         var response = model.traced(memory,run.id(),"COMPACTION").generateContent(
             LlmRequest.builder().model(model.model()).contents(List.of(message("user",prompt))).build(),false)
             .blockingSingle();
-        var summary = visible(response.content().orElseThrow());
-        if (summary.isBlank()) throw new IllegalStateException("Empty summary");
+        var summary = response.content().map(ChatAgent::visible).orElse("");
+        if (AnswerChecks.invalidDraft(summary) != null)
+            throw new UnverifiedAnswer("Could not summarize this chat. Please retry or start a new chat.");
         memory.compact(run.chatId(),prefix.getLast().seq(),summary);
         return turns.subList(prefix.size(),turns.size());
     }
@@ -87,6 +88,8 @@ final class ChatAgent {
                 Parallel measures for different actors are alternatives. When one matches the named actor,
                 use that field directly. Never propose adding another actor's delay without evidence of stages.
                 If meaning remains ambiguous, call ask_user alone after discovery, before any calculation.
+                For ambiguous rankings, clarify the metric as soon as the schema reveals alternatives.
+                Only request tools through the provided functions. Never put tool calls in answer text.
                 Send one concise question and an options array of complete, unnumbered answers.
                 Never embed choices in the question. Use an empty array for an open-ended question.
                 "Within" includes the upper bound unless excluded.
@@ -170,9 +173,14 @@ final class ChatAgent {
                 }
                 Event end = events.getLast();
                 if (!end.finalResponse() || end.errorCode().isPresent()) throw new IllegalStateException();
-                String answer = AnswerChecks.present(run.question(),Memory.clean(visible(end.content().orElseThrow())));
-                issue = checks.issue(answer);
-                if (issue == null) return answer;
+                String draft = end.content().map(ChatAgent::visible).orElse("");
+                // Inspect the entire draft before list-only formatting can hide a rejected call.
+                issue = AnswerChecks.invalidDraft(draft);
+                if (issue == null) {
+                    String answer = AnswerChecks.present(run.question(),Memory.clean(draft));
+                    issue = checks.issue(answer);
+                    if (issue == null) return answer;
+                }
                 if (correction) break;
                 remaining = remainingCalls(run,limits);
                 if (remaining<=0) break;

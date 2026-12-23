@@ -594,6 +594,37 @@ async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
     verified.run.answer || verified.run.error,
   );
   await p.locator(".answer").filter({ hasText: "105 of the 150" }).waitFor();
+  await ready(p);
+  const { version, values } = await lab.api("settings");
+  const limit = await lab.api("settings", { version, values: { ...values, maxModelCalls: 2 } });
+  const calls = lab.requests.length;
+  const malformed = await ask(p, "Which player has the most points?");
+  const { run, trace } = await lab.done(malformed.id);
+  await lab.api("settings", { version: limit.version, values });
+  const tools = trace.filter((t) => t.kind === "TOOL");
+  c.check(
+    "Final tool markup fails within the call budget and never executes as SQL",
+    run.status === "FAILED" &&
+      !run.answer &&
+      !!run.error &&
+      lab.requests.length === calls + 2 &&
+      tools.length === 1 &&
+      tools[0].name === "list_tables" &&
+      tools[0].status === "COMPLETED",
+  );
+  for (const state of ["live", "reloaded"]) {
+    if (state === "reloaded") await p.reload();
+    const turn = active(p).filter({ hasText: malformed.question });
+    await turn.locator(".byline").getByText(/failed/i).waitFor();
+    const visible = await turn.innerText();
+    c.check(
+      "Clear failure without tool markup or save action · " + state,
+      visible.includes(run.error) &&
+        !/DSML|SELECT score/.test(visible) &&
+        !(await turn.locator(".answer").count()) &&
+        !(await turn.getByRole("button", { name: "Save question" }).count()),
+    );
+  }
   await replayDataErrors(c, lab);
 }
 

@@ -719,6 +719,94 @@ class RunsTest {
         assertFalse(offersTools.remove());
     }
 
+    private static final String TOOL_TEXT = """
+        <｜DSML｜ calls>
+        <｜DSML｜ invoke name="query" string="true">SELECT eventmsgtype FROM play_by_play LIMIT 15</｜DSML｜ parameter>
+        </｜DSML｜ invoke>
+        </｜DSML｜ calls>
+        """;
+
+    @Test void toolTextOnFinalCallAfterClarificationFailsWithoutReplay() throws Exception {
+        boot(1);
+        var limits = settings();
+        var values = limits.withObject("/values").put("maxModelCalls",2);
+        post(runs.resolve("settings"),Map.of("version",limits.get("version"),"values",values),200);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"Who is the best player?");
+        tool("ask_user",Map.of("question","Which measure?","options",List.of()));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
+        post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","Career points"),202);
+        nextCall().complete(TOOL_TEXT);
+        var failed = await(id,"FAILED");
+        assertFalse(failed.hasNonNull("answer"));
+        assertTrue(failed.path("error").asText().contains("retry"));
+        var snap = get("/"+id+"/snapshot");
+        assertFalse(snap.toString().contains("DSML"));
+        assertEquals("FAILED",snap.at("/trace/4/status").asText());
+        assertEquals(List.of(true,false), List.copyOf(offersTools));
+        assertEquals(2,calls.get());
+        assertTrue(server.getBean(RunStore.class).memory.recent(chat).isEmpty());
+    }
+
+    @Test void toolTextGetsAtMostOneCorrectionBeforeMarkdownFormatting() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"List only the results");
+        String table = "| Rank | Player |\n|---|---|\n| 1 | A |";
+        nextCall().complete(table+"\n\n"+TOOL_TEXT);
+        nextCall().complete("No verified ranking is available.");
+        assertEquals("No verified ranking is available.",await(id,"COMPLETED").path("answer").asText());
+        assertTrue(contexts.stream().noneMatch(c -> c.contains("DSML")));
+        assertFalse(get("/"+id+"/snapshot").toString().contains("DSML"));
+        var repeated = turn(chat,"And last season?");
+        nextCall().complete("Draft < | DSML | invoke");
+        nextCall().complete("</|DSML|parameter>");
+        assertFalse(await(repeated,"FAILED").hasNonNull("answer"));
+        assertEquals(4,calls.get());
+        String sql = "DSML summary\n\n```sql\nSELECT * FROM scores WHERE points < 10\n```";
+        var valid = turn(chat,"Show the SQL example");
+        nextCall().complete(sql);
+        assertEquals(sql,await(valid,"COMPLETED").path("answer").asText());
+    }
+
+    @Test void blankFinalTextHasSpecificFailureAtBudgetLimit() throws Exception {
+        boot(1);
+        var limits = settings();
+        var values = limits.withObject("/values").put("maxModelCalls",2);
+        post(runs.resolve("settings"),Map.of("version",limits.get("version"),"values",values),200);
+        var id = turn(UUID.randomUUID(),"Count chats");
+        nextCall().complete(TOOL_TEXT);
+        nextCall().complete("");
+        var failed = await(id,"FAILED");
+        assertEquals(AnswerChecks.Issue.EMPTY.failure,failed.path("error").asText());
+        assertFalse(failed.hasNonNull("answer"));
+        assertEquals(2,calls.get());
+    }
+
+    @Test void legacyToolTextIsExcludedFromHistoryAnswersAndFuturePrompts() throws Exception {
+        boot(1);
+        var store = server.getBean(RunStore.class);
+        var chat = UUID.randomUUID();
+        var request = new RunStore.Request(UUID.randomUUID(),chat,"Best player?",null,RunStore.Source.WEB);
+        var id = store.accept(request).run().id();
+        store.db.update("UPDATE runs SET status='COMPLETED',answer=? WHERE id=?",TOOL_TEXT,id.toString());
+        var failed = get("/"+id);
+        assertEquals("FAILED",failed.path("status").asText());
+        assertFalse(failed.hasNonNull("answer"));
+        assertEquals(failed,get("").get(0));
+        assertEquals(failed,get("/"+id+"/snapshot").path("run"));
+        assertEquals(failed,post(runs,request,200));
+        post(runs.resolve("questions"),Map.of("chatId",chat,"question",request.question(),"runId",id),400);
+        assertEquals(TOOL_TEXT,store.db.queryForObject("SELECT answer FROM runs WHERE id=?",String.class,id.toString()));
+        var follow = turn(chat,"New question");
+        nextCall().complete("New answer");
+        await(follow,"COMPLETED");
+        assertFalse(contexts.remove().contains("DSML"));
+        assertEquals(1,calls.get());
+    }
+
     @Test void listOnlyKeepsOneMarkdownTableWithoutUnrequestedCommentary() {
         String query = "Which queues missed the target? List only the failing queues and their percentages.";
         String table = "| Queue | % within |\n|---|---|\n| Returns | 80% |\n| Delivery | 85% |";

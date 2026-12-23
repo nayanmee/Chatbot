@@ -58,6 +58,14 @@ export function script(lab) {
     const text = (content) => result({ content });
     if (holds.has(q)) await holds.get(q).promise;
     if (q === "Timeout") await sleep(4700);
+    if (q === "Which player has the most points?") {
+      if (body.tools?.length) return result(tool("list_tables", {}));
+      // The provider emitted a tool request as plain text on the answer-only call.
+      return text(
+        '<｜DSML｜ calls>\n<｜DSML｜ invoke name="query" string="true">SELECT score FROM play_by_play' +
+          "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+      );
+    }
     if (q === sla) {
       // Reproduce the unwarranted clarification after schema discovery.
       if (!done) return result(tool("describe_table", { table: "chats" }));

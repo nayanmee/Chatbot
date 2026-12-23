@@ -8,6 +8,12 @@ import java.util.regex.Pattern;
 /** Per-invocation checks over the current tool results. */
 final class AnswerChecks {
     enum Issue {
+        EMPTY("The draft was empty. Respond in Markdown using the available evidence, or say what is missing.",
+            "The model returned no answer. Please retry with a narrower question."),
+        TOOL_TEXT("The draft contained a tool request written as text. It did not run. "
+            + "Use the provided function interface if available. Otherwise, explain what could not be verified. "
+            + "Never write tool markup in the answer.",
+            "The model returned a tool request instead of an answer. Please retry with a more specific question."),
         COUNTS("The draft contains a count ratio not present in SQL results. Recheck the counts with SQL or omit that claim.",
             "Could not verify the count ratio against the query results. Try asking for the underlying counts."),
         COMPARISON("A percentage-point comparison contradicts the SQL results. Give each selection and its reason "
@@ -15,6 +21,19 @@ final class AnswerChecks {
             "Could not verify the percentage comparison. Try asking for the individual rates.");
         final String correction, failure;
         Issue(String correction, String failure) { this.correction = correction; this.failure = failure; }
+    }
+
+    // DeepSeek can emit serialized calls in ordinary content, even with tools disabled.
+    // Recognize the protocol delimiter, including partial tags, without interpreting any payload.
+    private static final Pattern TOOL_TEXT = Pattern.compile("(?iU)<\\s*/?\\s*[｜|]\\s*DSML\\s*(?:[｜|]|$)");
+
+    static boolean hasToolText(String text) {
+        return text != null && TOOL_TEXT.matcher(text).find();
+    }
+
+    static Issue invalidDraft(String text) {
+        if (text == null || text.isBlank()) return Issue.EMPTY;
+        return hasToolText(text) ? Issue.TOOL_TEXT : null;
     }
 
     private static final Pattern LIST_ONLY = Pattern.compile(

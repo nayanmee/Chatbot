@@ -154,11 +154,18 @@ final class RunStore {
 
     private static Run map(ResultSet r, int row) throws SQLException {
         String saved = r.getString("saved");
+        // Older versions accepted raw model calls. Preserve the stored row and its trace.
+        String status = r.getString("status"), answer = r.getString("answer");
+        var invalid = "COMPLETED".equals(status) ? AnswerChecks.invalidDraft(answer) : null;
+        if (invalid != null) {
+            status = "FAILED";
+            answer = null;
+        }
         return new Run(UUID.fromString(r.getString("id")), UUID.fromString(r.getString("request")),
             UUID.fromString(r.getString("chat")), r.getString("question"),
             saved == null ? null : UUID.fromString(saved), Source.valueOf(r.getString("source")),
-            r.getString("status"), r.getString("created"), r.getString("started"),
-            r.getString("finished"), r.getString("answer"), r.getString("error"));
+            status, r.getString("created"), r.getString("started"), r.getString("finished"),
+            answer, invalid != null ? invalid.failure : r.getString("error"));
     }
 
     Memory.Chat chat(UUID id) {
@@ -195,11 +202,12 @@ final class RunStore {
             // Only the exact original turn defines the boundary. Text-only
             // saves have no baseline. Never infer one by matching question text.
             if (saved.runId() != null) {
-                var prefix = db.queryForList("""
-                    SELECT id FROM runs WHERE chat=? AND saved IS NULL AND status='COMPLETED'
+                var prefix = db.query("""
+                    SELECT * FROM runs WHERE chat=? AND saved IS NULL AND status='COMPLETED'
                     AND rowid < (SELECT rowid FROM runs WHERE id=?) ORDER BY rowid
-                    """, String.class, saved.chatId().toString(), saved.runId().toString());
-                for (var earlier : prefix) copyTurn(chat, UUID.fromString(earlier), null);
+                    """, RunStore::map, saved.chatId().toString(), saved.runId().toString());
+                for (var earlier : prefix)
+                    if (earlier.status().equals("COMPLETED")) copyTurn(chat, earlier.id(), null);
             }
             copyTurn(chat, id, saved);
             return new Binding(chat, dataset, id);
