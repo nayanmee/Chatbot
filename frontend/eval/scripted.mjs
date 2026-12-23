@@ -9,6 +9,7 @@ import { recommendation, runData, sla, validateSLA } from "./live.mjs";
 
 export const marker = "sk_synthetic_local_12345";
 export const question = "Count support conversations";
+export const ticketCount = "How many tickets are there?";
 export const clarification = "Which response should I use?";
 export const choices = [
   "Use the human reply",
@@ -140,7 +141,7 @@ export function script(lab) {
       if (q === "Protect credentials") return result(sql("SELECT '" + marker + "' AS sample"));
       if (q === "Scope") return result(sql("SELECT count(*) AS total FROM conversations"));
       if (q === "Wide table") return result(sql('SELECT count(*) AS "' + wide + '" FROM conversations'));
-      if (q === "Inspect upload") return result(sql("SELECT count(*) AS total FROM tickets"));
+      if (q === ticketCount) return result(sql("SELECT count(*) AS total FROM tickets"));
       if (q === question || q === "Clarify")
         return result(sql("SELECT count(*) AS total FROM conversations"));
     }
@@ -157,11 +158,12 @@ export function script(lab) {
       );
     if (q === "Protect credentials") return text("Protected string " + marker);
     if (q === "Tool error") return text("The table does not exist. Please select an available table.");
-    if (q === question || q === "Inspect upload") {
+    if (q === question || q === ticketCount) {
       // Echo the count returned by the real MCP tool so reruns can prove freshness.
       const count = JSON.stringify(body.messages.at(-1).content).match(/\[\s*\[\s*(\d+)/)?.[1];
-      if (!count) throw Error("No conversation count in SQL result");
-      return text("There are **" + Number(count).toLocaleString("en-US") + " conversations**.");
+      if (!count) throw Error("No count in SQL result");
+      const unit = q === ticketCount ? "tickets" : "conversations";
+      return text("There are **" + Number(count).toLocaleString("en-US") + " " + unit + "**.");
     }
     if (q === "Clarify") return text("Applied the human reply definition.");
     return text("Completed — " + q);

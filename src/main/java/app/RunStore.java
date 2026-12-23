@@ -109,7 +109,9 @@ final class RunStore {
             .stream().findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
     }
 
-    Accepted accept(Request req) {
+    // Serialize admission with the final idle check and file swap in Datasets.
+    // Only submission holds this monitor. Model and tool execution remain concurrent.
+    synchronized Accepted accept(Request req) {
         if (req.requestId() == null || req.source() == null)
             throw new ResponseStatusException(BAD_REQUEST);
         var saved = req.savedQuestionId();

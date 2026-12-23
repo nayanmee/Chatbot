@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { fixtures, until } from "./runtime.mjs";
 import { seed } from "./suite.mjs";
-import { question, clarification, choices, marker, wide, replayDataErrors } from "./scripted.mjs";
+import { question, ticketCount, clarification, choices, marker, wide, replayDataErrors } from "./scripted.mjs";
 const notice = (p) => p.locator(".notice");
 const active = (p) => p.locator("article").last();
 const answered = (p) => active(p).locator(".answer").waitFor();
@@ -411,7 +411,118 @@ async function U4({ p, c, lab, enter, input, ready, menu, shot }) {
   }
 }
 
-async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
+async function updateUpload({ p, c, lab, store, openSaved, apiPost, shot, open }, file, dataset, original) {
+  const q = await store(p);
+  await openSaved(p, ticketCount);
+  const choice = p.locator("dialog.upload-choice");
+  const choose = (name) => choice.getByRole("button", { name, exact: true }).click();
+  const selectFile = async (page) => page.locator("input[type=file]").setInputFiles(file);
+  const before = await lab.api("datasets");
+  await selectFile(p);
+  await choose("Cancel");
+  await choice.waitFor({ state: "hidden" });
+  c.check(
+    "Cancelling an identical upload keeps the original database and saved view",
+    isDeepStrictEqual(before, await lab.api("datasets")) &&
+      (await p.locator(".original-run .answer").innerText()).includes("1,200 tickets"),
+  );
+
+  c.check("Append 20 tickets to the upload source", fixtures(lab.tmp, "mutate", file, "tickets") === "20");
+  await selectFile(p);
+  await choice.waitFor();
+  await shot(p, "update");
+  const [update] = await Promise.all([
+    apiPost(p, "datasets/" + dataset.id + "/update"),
+    choose("Update existing database"),
+  ]);
+  const replaced = await update.json();
+  await notice(p).filter({ hasText: "Updated" }).waitFor();
+  c.check(
+    "Update changes the revision, keeps the dataset and does not run any question",
+    update.ok() && replaced.id === dataset.id && replaced.revision !== dataset.revision &&
+      (await selected(p)) === dataset.id && (await lab.api("datasets")).length === before.length &&
+      (await lab.api("runs")).length === 1,
+  );
+  await notice(p).click();
+  await schema(p);
+  await p.locator(".drawer").getByText(/batch_label/).waitFor();
+  await p.getByText("Close", { exact: true }).click();
+  const [response] = await Promise.all([
+    apiPost(p, "runs"),
+    p.getByRole("button", { name: "Run again", exact: true }).click(),
+  ]);
+  const updated = await lab.done((await response.json()).id);
+  c.observe(original);
+  c.observe(updated);
+  c.check(
+    "Refreshed schema and a new execution against 1,220 tickets in the same chat",
+    q.runId === original.run.id && updated.run.id !== q.runId &&
+      updated.run.savedQuestionId === q.id && updated.run.chatId === q.chatId &&
+      updated.trace.some((t) => t.name === "execute_readonly_sql" && t.status === "COMPLETED" && t.output?.includes("1220")),
+  );
+  await p.locator(".saved-run .answer").waitFor();
+  const storage = await p.context().storageState();
+  await p.context().close();
+  await lab.restart();
+  const reopened = await open(storage);
+  c.check(
+    "Original 1,200 and updated 1,220 answers and traces survive restart",
+    (await reopened.locator(".original-run .answer").innerText()).includes("1,200 tickets") &&
+      (await reopened.locator(".saved-run .answer").innerText()).includes("1,220 tickets") &&
+      isDeepStrictEqual(original, await lab.snap(q.runId)) &&
+      isDeepStrictEqual(updated, await lab.snap(updated.run.id)) &&
+      (await lab.api("bindings")).some((b) => b.chatId === q.chatId && b.datasetId === dataset.id),
+  );
+  await shot(reopened, "updated-history");
+  const cli = await lab.cli(q.id);
+  c.check(
+    "CLI uses the updated file for the same saved ID after restart",
+    cli.code === 0 && cli.snap.run.savedQuestionId === q.id && cli.text.includes("1,220 tickets"),
+  );
+  await selectFile(reopened);
+  const [added] = await Promise.all([
+    apiPost(reopened, "datasets"),
+    reopened.getByRole("button", { name: "Add as separate database", exact: true }).click(),
+  ]);
+  const copy = await added.json();
+  await until(async () => (await selected(reopened)) === copy.id);
+  c.check(
+    "Separate upload gets its own empty workspace",
+    copy.id !== dataset.id && (await lab.api("datasets")).length === before.length + 1 &&
+      !(await reopened.locator("article, aside .row").count()),
+  );
+  await selectFile(reopened);
+  const picker = reopened.getByLabel("Database to update");
+  await picker.waitFor();
+  const confirm = reopened.getByRole("button", { name: "Update existing database", exact: true });
+  c.check(
+    "A matching name alone never selects between existing copies",
+    (await confirm.isDisabled()) && (await picker.inputValue()) === "" &&
+      (await picker.locator("option").allTextContents()).includes("renamed.db (2)"),
+  );
+  await picker.selectOption(copy.id);
+  await reopened.locator("dialog.upload-choice").getByText("Cancel", { exact: true }).click();
+
+  await reopened.locator("textarea").fill("Draft for the second copy");
+  await schema(reopened);
+  const [chooser] = await Promise.all([
+    reopened.waitForEvent("filechooser"),
+    reopened.getByRole("button", { name: "Update data", exact: true }).click(),
+  ]);
+  await chooser.setFiles(path.join(lab.tmp, "inputs", "boundary.db"));
+  const [onlyCopy] = await Promise.all([apiPost(reopened, "datasets/" + copy.id + "/update"), confirm.click()]);
+  await notice(reopened).filter({ hasText: "Updated renamed.db (2)" }).waitFor();
+  c.check(
+    "Schema update with a different filename keeps the draft and only changes the selected copy",
+    onlyCopy.ok() && (await onlyCopy.json()).name === "renamed.db" &&
+      (await reopened.locator("textarea").inputValue()) === "Draft for the second copy" &&
+      (await lab.api("datasets/" + copy.id + "/schema")).some((col) => col.tableName === "chats") &&
+      (await lab.api("datasets/" + dataset.id + "/schema")).some((col) => col.name === "batch_label"),
+  );
+}
+
+async function U5(ctx) {
+  const { p, c, lab, upload, shot, ask, expectHttp, menu, ready } = ctx;
   const file = (name, buffer) => ({ name, mimeType: "application/octet-stream", buffer });
   for (const [label, f, status] of [
     ["invalid", file("bad.db", Buffer.from("not a database")), 400],
@@ -428,13 +539,14 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
     );
   }
   await shot(p, "error");
-  const r = await upload(p, path.join(lab.tmp, "inputs", "renamed.db"));
-  const uploadedId = (await r.json()).id;
+  const source = path.join(lab.tmp, "inputs", "renamed.db");
+  const dataset = await (await upload(p, source)).json();
+  const uploadedId = dataset.id;
   await until(async () => (await selected(p)) === uploadedId);
   await schema(p);
   await p.locator(".drawer").getByText("human_delay_s", { exact: false }).first().waitFor();
   await p.getByText("Close", { exact: true }).click();
-  const run = await ask(p, "Inspect upload");
+  const run = await ask(p, ticketCount);
   await answered(p);
   const s = await lab.done(run.id);
   c.check(
@@ -544,6 +656,7 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
   await until(async () => (await field("uploadMb").inputValue()) === "96");
   c.check("Stale edits cannot overwrite a newer save", (await lab.api("settings")).values.uploadMb === 96);
   await closeSettings("Cancel");
+  await updateUpload(ctx, source, dataset, s);
 }
 
 async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {

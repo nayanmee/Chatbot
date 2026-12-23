@@ -39,6 +39,13 @@ def fixture(root, seed):
 def mutate(path, kind):
     if kind == "misses":
         count = populate(path, batch=True)
+    elif kind == "tickets":
+        # Change only the local file that the browser will upload again.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("ALTER TABLE tickets ADD COLUMN batch_label TEXT")
+            db.executemany("INSERT INTO tickets VALUES (?, 'Returns', 5, NULL, 113, 'new')",
+                           [(f"extra-{i}",) for i in range(20)])
+            count = db.total_changes
     else:
         with closing(sqlite3.connect(path)) as db, db:
             db.executemany("INSERT OR IGNORE INTO conversations VALUES(?,?,5,?)",

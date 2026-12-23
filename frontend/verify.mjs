@@ -42,7 +42,11 @@ try {
   await page
     .locator("input[type=file]")
     .setInputFiles("../target/ecommerce.db");
-  await page.getByText("Connected ecommerce.db").waitFor();
+  const connected = page.getByText("Connected ecommerce.db");
+  const separate = page.getByRole("button", { name: "Add as separate database" });
+  await connected.or(separate).first().waitFor();
+  if (await separate.isVisible()) await separate.click();
+  await connected.waitFor();
   await page.getByText("Schema", { exact: true }).first().click();
   await page.getByText("unit_price_inr", { exact: false }).first().waitFor();
   await page.getByText("Close", { exact: true }).click();

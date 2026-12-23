@@ -309,7 +309,7 @@ header {
   background: #ffffff09;
   color: white;
 }
-select {
+.rail select {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -340,6 +340,92 @@ select {
 }
 .upload svg {
   color: #ff7379;
+}
+
+/* Keep the exact destination and overwrite warning visible at confirmation. */
+.upload-choice {
+  width: min(610px, 94vw);
+  padding: 24px;
+  color: var(--ink);
+  background: #12151e;
+  border: 1px solid #323745;
+  border-radius: 18px;
+  box-shadow: 0 32px 100px #0009;
+  overflow-wrap: anywhere;
+}
+.upload-choice::backdrop {
+  background: #03050bd4;
+  backdrop-filter: blur(5px);
+}
+.upload-choice h2 {
+  margin: 0;
+  height: auto;
+  font-size: 21px;
+  letter-spacing: -0.6px;
+}
+.upload-choice h2 svg {
+  width: 20px;
+  height: 20px;
+  color: #ff7480;
+}
+.upload-choice p {
+  color: #b9c0d0;
+  margin: 16px 0 0;
+}
+.upload-choice strong {
+  color: var(--ink);
+  font-weight: 560;
+}
+#upload-file {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.upload-choice select {
+  width: 100%;
+  margin-top: 18px;
+  padding: 10px;
+  background: var(--canvas);
+  border: 1px solid #414858;
+  border-radius: 9px;
+  outline-color: #ff828a;
+}
+.upload-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 21px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.upload-actions button {
+  justify-content: center;
+  font-size: 13px;
+  padding: 11px 14px;
+}
+.upload-actions button:first-child {
+  margin-right: auto;
+  color: #c4ccda;
+}
+.add-copy,
+.update-data {
+  border: 1px solid #383e4c;
+  background: #1b1f2b;
+}
+.update-data {
+  margin-top: 14px;
+  justify-content: center;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .upload-choice {
+    padding: 18px;
+  }
+  .upload-actions {
+    flex-direction: column;
+  }
+  .upload-actions button:first-child {
+    margin: 0;
+  }
 }
 
 /* Empty conversation and upload */
@@ -905,7 +991,7 @@ pre {
   flex: none;
   font-size: 22px;
 }
-.drawer button {
+.drawer .close-schema {
   position: absolute;
   right: 16px;
   top: 19px;

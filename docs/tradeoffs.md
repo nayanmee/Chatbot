@@ -18,6 +18,7 @@
 | Full state recovery | No replay log or client cursor | Each reconnect transfers the entire run trace. |
 | CLI streams the same SSE feed as the browser | Live progress through one backend contract | CLI must handle disconnects and restore run state. |
 | Native SQLite uploads only | Preserve existing tables and declared types without inference | Users with other formats must convert them before upload. |
+| Replace uploaded data under the same ID | Preserve chats and historical results without retaining large database copies | Old rows cannot be restored. Replacement waits for the user to finish active runs and needs temporary disk space. |
 | Separate MCP container | Isolate query tools from application storage | Additional service, network and volume configuration. |
 | Python MCP service | Direct SQLite authorization and query interruption hooks | Two runtimes. Pin SDK versions and test Java–Python interoperability. |
 | MVC + virtual threads | Fits blocking JDBC and supports SSE | SSE writes can block. Isolate subscriber delivery from agent work. |

@@ -18,6 +18,14 @@ Use the dataset tabs or the dropdown to return to each dataset’s last chat and
 - **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.
 - **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
 
+### Update an uploaded database
+
+1. Choose **Upload SQLite** with the same filename, or open **Schema → Update data** to select a renamed file.
+2. Choose **Update existing database**. If several copies share the filename, select the one to update. **Add as separate database** creates an independent workspace.
+3. Open a saved question and choose **Run again**, or use `./run-question SAVED_ID`. Compare the new answer and trace with the original.
+
+Updates replace the entire SQLite file. Keep a backup if you need the previous rows. Chats, saved questions, earlier answers and traces stay available. Finish any active runs for that dataset first, including pending clarifications. The bundled Customer support demo uses the batch command below.
+
 ### Workspace settings
 
 Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mobile, open the menu first. **Restore defaults** previews the server defaults until you save.

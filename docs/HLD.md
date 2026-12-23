@@ -41,6 +41,7 @@
 | Event | Result |
 |---|---|
 | New chat | Independent ADK session. Explicit preferences survive history compaction. |
+| Update uploaded data | Validate and replace the idle dataset's file. Keep its ID, chats and saved history. New runs discover the current schema. |
 | Saved rerun | Query fresh rows with saved meanings and presentation preferences at run start. Group results in saved history. |
 | Continue in new chat | Copy earlier completed turns, the chosen answer and its preferences once. Future turns belong to the new chat. |
 | Same UUID and payload | Same run, including after completion. Changed input returns 409. |

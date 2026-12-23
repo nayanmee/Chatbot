@@ -226,16 +226,98 @@ function Result({
   );
 }
 type Binding = { chatId: string; datasetId: string; branchRunId?: string };
-type Dataset = { id: string; name: string };
+type Dataset = { id: string; name: string; revision: string | null };
+type ListedDataset = Dataset & { label: string };
 
-// SQLite uploads are independent snapshots, even with the same filename.
+// Number separate copies for display only. Match uploads by their original names.
 function distinguishUploads(rows: Dataset[]) {
   const counts = new Map<string, number>();
   return rows.map((row) => {
     const count = (counts.get(row.name) ?? 0) + 1;
     counts.set(row.name, count);
-    return count === 1 ? row : { ...row, name: row.name + " (" + count + ")" };
+    return {
+      ...row,
+      label: count === 1 ? row.name : row.name + " (" + count + ")",
+    };
   });
+}
+
+// Freeze the offered revisions until confirmation, even if a refetch sees newer data.
+type UploadChoice = { file: File; matches: ListedDataset[]; explicit: boolean };
+
+function ConfirmUpload({
+  choice: { file, matches, explicit },
+  cancel,
+  confirm,
+}: {
+  choice: UploadChoice;
+  cancel: () => void;
+  confirm: (target?: ListedDataset) => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [id, choose] = useState(matches.length === 1 ? matches[0].id : "");
+  const target = matches.find((d) => d.id === id);
+  useEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={modal}
+      className="upload-choice"
+      aria-labelledby="upload-heading"
+      aria-describedby="upload-file upload-impact"
+      onCancel={cancel}
+    >
+      <h2 id="upload-heading">
+        <Database /> {explicit ? "Update database?" : "Database already exists"}
+      </h2>
+      <p id="upload-file">
+        {explicit ? "New file" : "Matching filename"} ·{" "}
+        <strong>{file.name}</strong>
+      </p>
+      {matches.length > 1 && (
+        <select
+          aria-label="Database to update"
+          value={id}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <option value="" disabled>
+            Choose the database to update
+          </option>
+          {matches.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+      )}
+      <p id="upload-impact">
+        Updating replaces all data in{" "}
+        <strong>{target?.label || "the selected database"}</strong>. Your chats,
+        saved questions and previous answers stay available. You cannot undo an
+        update.
+      </p>
+      <div className="upload-actions">
+        <button autoFocus onClick={cancel}>
+          Cancel
+        </button>
+        {!explicit && (
+          <button className="add-copy" onClick={() => confirm()}>
+            Add as separate database
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={!target}
+          onClick={() => target && confirm(target)}
+        >
+          Update existing database
+        </button>
+      </div>
+    </dialog>
+  );
 }
 
 // Keep the active dataset visible, including when it came from the full picker.
@@ -244,7 +326,7 @@ function DatasetSwitch({
   current,
   select,
 }: {
-  datasets: Dataset[];
+  datasets: ListedDataset[];
   current: string;
   select: (id: string) => void;
 }) {
@@ -265,13 +347,13 @@ function DatasetSwitch({
         {visible.map((d) => (
           <button
             key={d.id}
-            title={d.name}
-            aria-label={d.name}
+            title={d.label}
+            aria-label={d.label}
             aria-pressed={d.id === current}
             onClick={() => select(d.id)}
           >
             <Database />
-            <span>{d.id === "support" ? "Support" : d.name}</span>
+            <span>{d.id === "support" ? "Support" : d.label}</span>
           </button>
         ))}
       </div>
@@ -284,7 +366,7 @@ function DatasetSwitch({
         >
           {datasets.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.name}
+              {d.label}
             </option>
           ))}
         </select>
@@ -321,6 +403,7 @@ function App() {
     [working, setWorking] = useState<Set<string>>(new Set()),
     [schema, toggle] = useState(false),
     [settingsOpen, showSettings] = useState(false),
+    [choice, chooseUpload] = useState<UploadChoice>(),
     [notice, note] = useState(""),
     [transfer, setTransfer] = useState(""),
     [mobile, menu] = useState(false);
@@ -329,19 +412,26 @@ function App() {
   const type = (value: string) =>
     setDrafts((old) => ({ ...old, [slot]: value }));
   const file = useRef<HTMLInputElement>(null),
+    updateTarget = useRef<ListedDataset | undefined>(undefined),
     input = useRef<HTMLTextAreaElement>(null),
     bottom = useRef<HTMLDivElement>(null),
     workspace = useRef<HTMLElement>(null);
-  const { data: datasets = [], isError } = useQuery<Dataset[]>({
+  const {
+    data: datasets = [],
+    isError,
+    refetch: refreshDatasets,
+  } = useQuery<Dataset[], Error, ListedDataset[]>({
     queryKey: ["datasets"],
     queryFn: () => api("datasets"),
     select: distinguishUploads,
   });
+  const dataset = datasets.find((d) => d.id === ds);
   const { data: columns = [], isError: schemaError } = useQuery<
     { tableName: string; name: string; type: string }[]
   >({
-    queryKey: ["schema", ds],
+    queryKey: ["schema", ds, dataset?.revision],
     queryFn: () => api("datasets/" + ds + "/schema"),
+    enabled: !!dataset,
   });
   const {
     data: bindings = [],
@@ -429,7 +519,7 @@ function App() {
   }
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
-      if (e.isComposing || settingsOpen) return;
+      if (e.isComposing || settingsOpen || choice) return;
       if (e.key === "Escape") {
         menu(false);
         toggle(false);
@@ -441,7 +531,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [view, settingsOpen]);
+  }, [view, settingsOpen, choice]);
   // A fast local upload can finish in a single frame. Only the artwork lingers.
   useEffect(() => {
     if (!transfer || uploading) return;
@@ -563,8 +653,66 @@ function App() {
       await reload();
     });
   }
-  const dataset = datasets.find((d) => d.id === ds);
-  const name = dataset?.name || "Select dataset";
+  function pickFile(target?: ListedDataset) {
+    updateTarget.current = target;
+    file.current?.click();
+  }
+  function checkUpload(f: File) {
+    const target = updateTarget.current;
+    updateTarget.current = undefined;
+    act("upload", async (current) => {
+      // Another tab may have added an upload since this view was opened.
+      const matches = target
+        ? [target]
+        : (await refreshDatasets({ throwOnError: true })).data!.filter(
+            (d) => d.revision && d.name === f.name,
+          );
+      if (!current()) return;
+      if (matches.length)
+        chooseUpload({ file: f, matches, explicit: !!target });
+      else await upload(f, current);
+    });
+  }
+  async function upload(
+    f: File,
+    current: () => boolean,
+    target?: ListedDataset,
+  ) {
+    setTransfer(target ? "" : f.name);
+    toggle(false);
+    menu(false);
+    const form = new FormData();
+    form.append("file", f);
+    const route = target ? "datasets/" + target.id + "/update" : "datasets";
+    if (target) form.append("revision", target.revision!);
+    let result: Dataset;
+    try {
+      result = await api(route, form);
+    } catch (e) {
+      if (current()) setTransfer("");
+      if (target) await client.invalidateQueries({ queryKey: ["datasets"] });
+      throw Error(
+        (target ? "Update failed. " : "Upload failed. ") +
+          (e instanceof TypeError
+            ? "Check your connection and try again."
+            : e instanceof Error
+              ? e.message
+              : String(e)),
+      );
+    }
+    // The new revision also selects a fresh schema. Never carry columns over.
+    await client.invalidateQueries({ queryKey: ["datasets"] });
+    if (!current()) return;
+    if (target) {
+      if (target.id !== ds)
+        open(selected.current.get(target.id) ?? viewFor(target.id));
+      note("Updated " + target.label);
+    } else {
+      open(viewFor(result.id), f.name);
+      note("Connected " + result.name);
+    }
+  }
+  const name = dataset?.label || "Select dataset";
   const connecting = uploading && !!transfer;
   const prompts =
     ds === "support"
@@ -729,7 +877,7 @@ function App() {
           <button
             className="upload"
             disabled={uploading}
-            onClick={() => file.current?.click()}
+            onClick={() => pickFile()}
           >
             <Upload />
             {uploading ? "Uploading…" : "Upload SQLite"}
@@ -742,28 +890,7 @@ function App() {
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f)
-                act("upload", async (current) => {
-                  setTransfer(f.name);
-                  toggle(false);
-                  menu(false);
-                  const form = new FormData();
-                  form.append("file", f);
-                  const d = await api("datasets", form).catch((e) => {
-                    if (current()) setTransfer("");
-                    throw Error(
-                      "Upload failed. " +
-                        (e instanceof TypeError
-                          ? "Check your connection and try again."
-                          : e.message),
-                    );
-                  });
-                  await client.invalidateQueries({ queryKey: ["datasets"] });
-                  if (current()) {
-                    open(viewFor(d.id), f.name);
-                    note("Connected " + d.name);
-                  }
-                });
+              if (f) checkUpload(f);
             }}
           />
         </header>
@@ -956,6 +1083,16 @@ function App() {
           </>
         )}
       </main>
+      {choice && (
+        <ConfirmUpload
+          choice={choice}
+          cancel={() => chooseUpload(undefined)}
+          confirm={(target) => {
+            chooseUpload(undefined);
+            act("upload", (current) => upload(choice.file, current, target));
+          }}
+        />
+      )}
       {settingsOpen && (
         <Settings
           onClose={(saved) => {
@@ -973,13 +1110,26 @@ function App() {
           />
           <div className="drawer" role="dialog" aria-label="Schema">
             <h2>Schema</h2>
-            <button autoFocus onClick={() => toggle(false)}>
+            <button
+              className="close-schema"
+              autoFocus
+              onClick={() => toggle(false)}
+            >
               <X />
               Close
             </button>
             <div className="schema-name">
               <Database /> {name}
             </div>
+            {dataset?.revision && (
+              <button
+                className="update-data"
+                disabled={uploading}
+                onClick={() => pickFile(dataset)}
+              >
+                <Upload /> Update data
+              </button>
+            )}
             {schemaError && <p>Schema unavailable. Check the dataset file.</p>}
             {[...new Set(columns.map((c) => c.tableName))].map((t) => (
               <div key={t}>

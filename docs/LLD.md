@@ -61,6 +61,14 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - Web → select, optionally edit, then reply. CLI → enter a listed number or custom text. The submitted text becomes the clarification in memory.
 - Existing question-only rows load with empty options. The renderer never infers choices from punctuation.
 
+## Updating an uploaded dataset
+
+- `POST /api/datasets` → new ID. Matching filenames trigger a choice in the client. Only an explicit update replaces data.
+- `POST /api/datasets/{id}/update` → multipart file and revision from `GET /api/datasets`. The bundled demo has no revision. Stale selections after another update or a restart return 409.
+- Stage beside the destination → check upload limits, SQLite integrity and schema → check revision and active runs → atomic file replacement → refresh schema. Keep the dataset ID and display name.
+- Run admission and the final check and swap share one lock on the single backend. Queued, running and waiting web or CLI runs block updates to their dataset. Validation and query execution happen outside the lock.
+- Original request UUID → recover the earlier result. New request UUID → run the saved question on the updated data.
+
 ## Workspace settings
 
 - `GET /api/settings` → version, effective values, deployment defaults and allowed ranges.

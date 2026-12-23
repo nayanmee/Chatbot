@@ -13,6 +13,9 @@ const java = {
     "uploadLimitsApplyToNewDatasetsOnly",
     "diskOnlyModeAndStagingCapacity",
     "invalidUploadsExplainWhatToChange",
+    "updateKeepsIdentityAndRejectsUnsafeReplacements",
+    "updatesRespectWebCliAndPendingRunsOnlyOnTheTargetDataset",
+    "competingUpdatesCannotOverwriteTheWinner",
   ],
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",
   R5: [
