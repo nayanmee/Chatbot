@@ -49,6 +49,22 @@ export function script(lab) {
     const text = (content) => result({ content });
     if (holds.has(q)) await holds.get(q).promise;
     if (q === "Timeout") await sleep(4700);
+    if (q === "Check combined misses") {
+      if (!done)
+        return result(
+          sql("SELECT queue, count(*)-sum(first_human_reply_seconds<=300) FROM conversations GROUP BY queue"),
+        );
+      return text("Together they account for 105 of the 180 total misses (58%).");
+    }
+    if (m.includes("draft contains a count ratio")) {
+      if (!done)
+        return result(
+          sql(
+            "SELECT sum(queue IN ('Returns','Delivery')),count(*) FROM conversations WHERE first_human_reply_seconds>300 OR first_human_reply_seconds IS NULL",
+          ),
+        );
+      return text("Together they account for 105 of the 150 total misses (70%).");
+    }
     if (q === "Clarify" && !m.includes("Use the human reply"))
       return result(tool("ask_user", { question: clarification }));
     if (!done) {

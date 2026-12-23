@@ -370,6 +370,17 @@ async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
       original.id === recovered.id &&
       (await lab.api("runs")).length === before + 1,
   );
+  const counts = await ask(p, "Check combined misses");
+  const verified = await lab.done(counts.id);
+  c.check(
+    "Unsupported count ratio triggers SQL verification in the same run",
+    verified.trace.filter((t) => t.name === "execute_readonly_sql" && t.status === "COMPLETED").length ===
+      2 &&
+      verified.run.answer?.includes("105 of the 150") &&
+      !verified.run.answer.includes("180"),
+    verified.run.answer || verified.run.error,
+  );
+  await p.locator(".answer").filter({ hasText: "105 of the 150" }).waitFor();
 }
 
 async function U8({ p, c, lab, controls, input, shot, ready }) {

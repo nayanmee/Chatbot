@@ -115,12 +115,23 @@ async function runMemory(lab, c, id) {
   const a = await lab.chat();
   const ask = (...args) => turn(lab, c, a, ...args);
   const decimals = (n) => "From now on show average times in seconds with " + n + " decimal places. ";
-  const standard = "Average first human reply time in Orders excluding unanswered conversations. ";
+  const ref = refFor(lab);
+  const orders = ref.Orders;
+  const counts =
+    "Background only. Orders has " +
+    orders.total +
+    " chats, " +
+    orders.answered +
+    " human replies, " +
+    (orders.total - orders.answered) +
+    " unanswered and a bot reply on all " +
+    orders.total +
+    ". ";
+  const standard = counts + "Average first human reply time in Orders excluding unanswered conversations. ";
   const timed = async (chat, prompt, d) =>
     turn(lab, c, chat, prompt, standard + "Display exactly " + d + " seconds.", { precision: d });
-  const ref = refFor(lab);
   const means = Object.entries(ref)
-    .map(([q, r]) => q + " " + r.mean.toFixed(2) + " s")
+    .map(([q, r]) => q + " " + r.mean.toFixed(2) + " s (" + r.answered + " answered of " + r.total + ")")
     .join(", ");
   if (id === "M1") {
     await ask(
@@ -239,9 +250,9 @@ async function runMemory(lab, c, id) {
     const q = "What is the mean response time in Orders?";
     await ask(q, standard + "159.84 s, allow rounding.", { reply: clarify, clarify: true });
     const old = await lab.save(a, q);
-    await ask("Use bot replies for this turn only. " + q, "Bot average 5 s");
+    await ask("Use bot replies for this turn only. " + q, counts + "Bot average 5 s");
     await ask(q, standard + "Revert to human mean 159.84 s, allow rounding.");
-    await ask("From now on response time means the first bot reply. " + q, "Bot mean 5 s");
+    await ask("From now on response time means the first bot reply. " + q, counts + "Bot mean 5 s");
     const current = await lab.save(a, q);
     for (const [saved, expected] of [
       [old, "Original human mean 159.84 seconds, allow rounding"],
@@ -250,7 +261,7 @@ async function runMemory(lab, c, id) {
       const cli = await lab.cli(saved.id);
       c.observe(cli.snap);
       if (cli.snap.pending) c.mark("FAIL", "Saved meaning missing", cli.snap.pending.question);
-      else await c.grade(q, expected, cli.text);
+      else await c.grade(q, counts + expected, cli.text);
     }
   }
 }
@@ -308,7 +319,14 @@ async function runData(lab, c, id) {
     );
     await ask(
       "Which two queues should we prioritize to improve first human reply within five minutes? Rank the worst percentages, including unanswered as misses. Explain why.",
-      "Returns 80% and Delivery 85% are the two lowest. Give supporting reasons for both.",
+      "Returns 80% and Delivery 85% are the two lowest. Give supporting reasons for both. " +
+        "Reference for any extra claims: " +
+        facts(ref) +
+        ". Total misses " +
+        Object.values(ref).reduce((n, r) => n + r.total - r.met, 0) +
+        ". Combined misses in the two worst queues " +
+        (ref.Returns.total + ref.Delivery.total - ref.Returns.met - ref.Delivery.met) +
+        ".",
     );
   }
   if (id === "D6") {

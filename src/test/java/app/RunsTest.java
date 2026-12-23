@@ -410,4 +410,28 @@ class RunsTest {
         for(int i=0;i<9;i++)assertTrue(offersTools.remove());
         assertFalse(offersTools.remove());
     }
+
+    @Test void listOnlyKeepsOneMarkdownTableWithoutUnrequestedCommentary() {
+        String query = "Which queues missed the target? List only the failing queues and their percentages.";
+        String table = "| Queue | % within |\n|---|---|\n| Returns | 80% |\n| Delivery | 85% |";
+        String prose = "Below target\n\n"+table+"\n\nPayments landed exactly at 90% and Orders at 95%.";
+        assertEquals(table,AnswerChecks.present(query,prose));
+        assertEquals(prose,AnswerChecks.present(query+" Explain why.",prose));
+        assertEquals(prose,AnswerChecks.present("Compare all queues.",prose));
+        String two = prose+"\n\n"+table;
+        assertEquals(two,AnswerChecks.present(query,two));
+        assertEquals("No matching rows.",AnswerChecks.present(query,"No matching rows."));
+    }
+
+    @Test void derivedCountsNeedQueryEvidence() {
+        var checks = new AnswerChecks();
+        checks.observe(Map.of("text_output", List.of(Map.of("rows",
+            List.of(List.of("Returns",300,240),List.of("Delivery",300,255))))));
+        assertTrue(checks.needsEvidence("Together they account for 105 of the 180 total misses (58%)."));
+        assertFalse(checks.needsEvidence("240 of 300 conversations met the target."));
+        assertTrue(checks.needsEvidence("**105** out of **150** misses"));
+        checks.observe(Map.of("text_output",List.of(Map.of("rows",List.of(List.of(105,150,1200))))));
+        assertFalse(checks.needsEvidence("105 of the 150 misses"));
+        assertFalse(checks.needsEvidence("300 of 1,200 conversations"));
+    }
 }
