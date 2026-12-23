@@ -1,4 +1,4 @@
-import { catalog, groups, priority, worst } from "./suite.mjs";
+import { catalog, focusCases, groups, priority, worst } from "./suite.mjs";
 export const live = (id) => /^[MDJ]|^U7$/.test(id);
 export const variants = (id, count) => {
   if (["M1", "M2", "D1", "U7"].includes(id))
@@ -53,7 +53,8 @@ function applyReviews(data, audit) {
 export function score(raw, audit) {
   const data = structuredClone(raw);
   applyReviews(data, audit);
-  const items = Object.keys(catalog)
+  const cases = data.mode === "focused" ? focusCases : catalog;
+  const items = Object.keys(cases)
     .filter((id) => data.mode !== "offline" || !live(id))
     .map((id) => {
       const attempts = variants(id, data.repeats).map(
@@ -80,7 +81,7 @@ export function score(raw, audit) {
         id,
         priority: priority(id),
         group: groups[id[0]],
-        title: catalog[id],
+        title: cases[id],
         attempts,
         status,
         issue,

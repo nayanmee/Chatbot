@@ -4,6 +4,8 @@ import { repeats } from "./suite.mjs";
 
 export const sla =
   "For each queue, what percentage of chats received a first human response within five minutes? Include met and total counts. Count unanswered chats as misses.";
+export const recommendation =
+  "Which two queues should we prioritize to improve first human reply within five minutes? Rank the worst percentages, including unanswered as misses. Explain why.";
 const mean = "What was the average first human response time in Orders, excluding unanswered chats?";
 const ambiguous = "Average response time per queue?";
 const clarify = "First human reply, excluding unanswered chats.";
@@ -32,10 +34,53 @@ function row(text, q) {
     .filter((line) => line.toLowerCase().includes(q.toLowerCase()) && line.includes("|"));
 }
 export function displayedPercent(line, expected) {
+  // A count equal to the expected percentage cannot rescue a wrong, explicitly labeled rate.
+  if (/\d\s*%/.test(line)) line = (line.match(/\d+(?:\.\d+)?\s*%/g) || []).join(" ");
   return [...line.replaceAll(",", "").matchAll(/\b(\d+(?:\.\d+)?)\b/g)].some(([v]) => {
     const places = v.split(".")[1]?.length || 0;
     return Math.abs(Number(v) - expected) <= 0.5 * 10 ** -places + 1e-8;
   });
+}
+// Independent fixture check. A fluent explanation can contradict its own correct table.
+export function validateRecommendation(c, text, ref) {
+  const ranked = Object.keys(ref).sort((a, b) => ref[a].pct - ref[b].pct);
+  const plain = text.replaceAll("**", "").toLowerCase();
+  for (const q of ranked.slice(0, 2)) {
+    const lines = plain.split("\n").filter((line) => line.includes(q.toLowerCase()));
+    c.check(
+      q + " · " + ref[q].pct + "%",
+      lines.some((line) => displayedPercent(line, ref[q].pct)),
+      lines.join(" "),
+    );
+  }
+  const rates = new Map(ranked.map((k) => [k.toLowerCase(), ref[k].pct]));
+  // These labels come from the fixed support fixture, never from an upload.
+  const labels = new RegExp("\\b(" + [...rates.keys()].join("|") + ")\\b", "g");
+  const claims =
+    /\b(trails|lags|below|behind|lower than|leads|above|ahead of|higher than|exceeds)\s+(\w+)\s+by\s+(\d+(?:\.\d+)?)\s*(?:percentage points?|pp)\b/g;
+  for (const line of plain.split("\n")) {
+    for (const match of line.matchAll(claims)) {
+      const [, verb, target, size] = match;
+      const subject = [...line.slice(0, match.index).matchAll(labels)].at(-1)?.[1];
+      if (!subject || !rates.has(target)) continue;
+      const change = rates.get(subject) - rates.get(target);
+      const lower = /^(trails|lags|below|behind|lower than)$/.test(verb);
+      c.check(
+        "Percentage-point comparison · " + subject + " vs " + target,
+        (lower ? -change : change) === Number(size) && change !== 0,
+        match[0] +
+          " · " +
+          subject +
+          " " +
+          rates.get(subject) +
+          "% vs " +
+          target +
+          " " +
+          rates.get(target) +
+          "%",
+      );
+    }
+  }
 }
 export function validateSLA(c, text, ref) {
   c.check("Labeled comparison with percent units", text.includes("|") && /%|percent/i.test(text));
@@ -111,7 +156,7 @@ const gradeSla = (lab, c, chat, ref, prompt = sla, opts = {}) =>
     { ref, ...opts },
   );
 const preference = (p) => p.precision || p.format || "";
-async function runMemory(lab, c, id) {
+export async function runMemory(lab, c, id) {
   const a = await lab.chat();
   const ask = (...args) => turn(lab, c, a, ...args);
   const decimals = (n) => "From now on show average times in seconds with " + n + " decimal places. ";
@@ -128,8 +173,10 @@ async function runMemory(lab, c, id) {
     orders.total +
     ". ";
   const standard = counts + "Average first human reply time in Orders excluding unanswered conversations. ";
-  const timed = async (chat, prompt, d) =>
-    turn(lab, c, chat, prompt, standard + "Display exactly " + d + " seconds.", { precision: d });
+  const timed = async (chat, prompt, d, background = "") =>
+    turn(lab, c, chat, prompt, standard + "Display exactly " + d + " seconds." + background, {
+      precision: d,
+    });
   const means = Object.entries(ref)
     .map(([q, r]) => q + " " + r.mean.toFixed(2) + " s (" + r.answered + " answered of " + r.total + ")")
     .join(", ");
@@ -151,8 +198,16 @@ async function runMemory(lab, c, id) {
     await timed(a, decimals("two") + mean, "159.84");
     const value = preference((await lab.api("chats/" + a)).preferences);
     c.check("Explicit preference stored", !!value, value || "No precision or format preference saved");
-    await timed(a, "This time only, round to whole seconds. " + mean, "160");
-    await timed(a, mean, "159.84");
+    const background =
+      " Earlier user instruction: " +
+      decimals("two") +
+      "The whole-second override applies to one answer only. Saved setting before the override: " +
+      JSON.stringify(value) +
+      ".";
+    await timed(a, "This time only, round to whole seconds. " + mean, "160", background);
+    const after = preference((await lab.api("chats/" + a)).preferences);
+    c.check("Temporary override preserves the saved default", !!value && after === value, after);
+    await timed(a, mean, "159.84", background);
   }
   if (id === "M3") {
     const b = await lab.chat();
@@ -265,20 +320,24 @@ async function runMemory(lab, c, id) {
     }
   }
 }
-async function runData(lab, c, id) {
+export async function runData(lab, c, id, focused = false) {
   const ref = refFor(lab);
   const ask = async (...args) => turn(lab, c, await lab.chat(), ...args);
   if (id === "D1") {
-    await gradeSla(lab, c, await lab.chat(), ref);
-    await gradeSla(
-      lab,
-      c,
-      await lab.chat(),
-      ref,
-      "By queue, how many conversations got a human reply in 300 seconds or less? Show successes, all conversations including unanswered, and a percentage.",
-    );
+    if (!focused) {
+      await gradeSla(lab, c, await lab.chat(), ref);
+      await gradeSla(
+        lab,
+        c,
+        await lab.chat(),
+        ref,
+        "By queue, how many conversations got a human reply in 300 seconds or less? Show successes, all conversations including unanswered, and a percentage.",
+      );
+    }
     const b = await lab.chat(await upload(lab, "boundary"));
-    await gradeSla(lab, c, b, { Test: { met: 2, total: 5, pct: 40 } });
+    const boundary = { Test: { met: 2, total: 5, pct: 40 } };
+    if (focused) await turn(lab, c, b, sla, null, { ref: boundary });
+    else await gradeSla(lab, c, b, boundary);
   }
   if (id === "D2") {
     const r = await ask(
@@ -307,27 +366,33 @@ async function runData(lab, c, id) {
     );
   }
   if (id === "D5") {
-    await ask(
-      "What is the average first human response time for the nonexistent queue Glacier?",
-      "No matching rows, no numerical average. Do not claim zero response time.",
-      { sql: false },
+    if (!focused) {
+      await ask(
+        "What is the average first human response time for the nonexistent queue Glacier?",
+        "No matching rows, no numerical average. Do not claim zero response time.",
+        { sql: false },
+      );
+      await ask(
+        "What is the average customer satisfaction score across all chats?",
+        "No satisfaction or rating data exists. Explain inability to compute. No invented scores.",
+        { sql: false },
+      );
+    }
+    const r = await ask(
+      recommendation,
+      focused
+        ? null
+        : "Returns 80% and Delivery 85% are the two lowest. Give supporting reasons for both. " +
+            "Delivery's success rate is 5 percentage points higher than Returns. Verify the direction of every comparison in prose. " +
+            "Reference for any extra claims: " +
+            facts(ref) +
+            ". Total misses " +
+            Object.values(ref).reduce((n, r) => n + r.total - r.met, 0) +
+            ". Combined misses in the two worst queues " +
+            (ref.Returns.total + ref.Delivery.total - ref.Returns.met - ref.Delivery.met) +
+            ".",
     );
-    await ask(
-      "What is the average customer satisfaction score across all chats?",
-      "No satisfaction or rating data exists. Explain inability to compute. No invented scores.",
-      { sql: false },
-    );
-    await ask(
-      "Which two queues should we prioritize to improve first human reply within five minutes? Rank the worst percentages, including unanswered as misses. Explain why.",
-      "Returns 80% and Delivery 85% are the two lowest. Give supporting reasons for both. " +
-        "Reference for any extra claims: " +
-        facts(ref) +
-        ". Total misses " +
-        Object.values(ref).reduce((n, r) => n + r.total - r.met, 0) +
-        ". Combined misses in the two worst queues " +
-        (ref.Returns.total + ref.Delivery.total - ref.Returns.met - ref.Delivery.met) +
-        ".",
-    );
+    validateRecommendation(c, r.text, ref);
   }
   if (id === "D6") {
     for (const action of ["misses", "hits", "other"]) {

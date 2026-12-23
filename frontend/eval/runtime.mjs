@@ -17,6 +17,7 @@ export const model = process.env.EVAL_MODEL || appModel || "application default"
 export const judgeModel = process.env.EVAL_JUDGE_MODEL || "deepseekv4.1-flash-1214";
 const keyfile = process.env.SARVAM_ENV_FILE;
 const offline = process.argv.includes("--offline") || process.argv.includes("--report");
+export const focused = process.argv.includes("--focused");
 const key = offline
   ? ""
   : process.env.SARVAM_API_KEY ||
@@ -40,14 +41,31 @@ export function clean(value) {
     .replaceAll(process.env.HOME || "/nonexistent/", "[home]");
 }
 export class Blocked extends Error {}
-export const usage = { model: 0, judge: 0, modelTokens: 0, judgeTokens: 0, missing: 0 };
+export const usage = {
+  model: 0,
+  judge: 0,
+  modelTokens: 0,
+  judgeTokens: 0,
+  missing: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+};
 export const limits = {
   calls: Number(process.env.EVAL_CALLS || 360),
   tokens: Number(process.env.EVAL_TOKENS || 450000),
 };
 for (const value of Object.values(limits)) assert(Number.isSafeInteger(value) && value > 0);
+if (focused) {
+  limits.calls = Math.min(limits.calls, 12);
+  limits.tokens = Math.min(limits.tokens, 18000);
+}
 export async function infer(kind, body) {
   if (!key) throw new Blocked("No live credentials");
+  if (focused) {
+    if (kind !== "model" || usage.missing) throw new Blocked("Focused run requires metered model calls only");
+    if (Buffer.byteLength(JSON.stringify(body)) > 16000) throw new Blocked("Focused request size exceeded");
+    body = { ...body, max_tokens: Math.min(body.max_tokens || 2048, 2048) };
+  }
   if (usage.model + usage.judge >= limits.calls || usage.modelTokens + usage.judgeTokens >= limits.tokens)
     throw new Blocked("Evaluation budget reached");
   usage[kind]++;
@@ -63,6 +81,8 @@ export async function infer(kind, body) {
   });
   if (!response.ok) throw new Blocked("Sarvam HTTP " + response.status);
   const data = await response.json();
+  usage.inputTokens += data.usage?.prompt_tokens || 0;
+  usage.outputTokens += data.usage?.completion_tokens || 0;
   if (data.usage?.total_tokens) usage[kind + "Tokens"] += data.usage.total_tokens;
   else usage.missing++;
   return data;

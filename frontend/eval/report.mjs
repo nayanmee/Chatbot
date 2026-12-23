@@ -230,6 +230,28 @@ export function report(dir) {
   const previousRun = previous(dir, d);
   const { overall: o, critical: k, attempts: a, graded: g } = m;
   const u = audit?.usage || d.usage;
+  const focused = d.mode === "focused";
+  const title = focused
+    ? "Focused live checks"
+    : d.mode === "offline"
+      ? "Offline regression tests"
+      : "Chatbot evaluation";
+  const badge = !m.complete
+    ? "INCOMPLETE"
+    : focused
+      ? "FOCUSED ONLY"
+      : d.mode === "offline"
+        ? "OFFLINE ONLY"
+        : "RELEASE BLOCKED";
+  const lastCard = focused
+    ? card(
+        "Model calls",
+        count({ passed: u.model, total: d.limits.calls }),
+        nf(u.modelTokens) + " tokens · no judge",
+      )
+    : d.mode === "full"
+      ? card("Judge acceptance", pct(g), count(g) + " submitted answers")
+      : card("Live evaluation", "Off", "No model calls");
   const original = audit ? score(d).metrics : null;
   const compare = previousRun
     ? "Previous run " + previousRun.id + " · " + pct(previousRun.overall) + " → " + pct(o) + " passed"
@@ -282,7 +304,7 @@ export function report(dir) {
         " passed</small>" +
         tag(s.status) +
         "</summary>" +
-        (reproduce[s.id] ? '<p class="replay">' + esc(reproduce[s.id]) + "</p>" : "") +
+        (!focused && reproduce[s.id] ? '<p class="replay">' + esc(reproduce[s.id]) + "</p>" : "") +
         s.attempts.map((a) => renderAttempt(a, dir)).join("") +
         "</details>",
     )
@@ -305,9 +327,10 @@ export function report(dir) {
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
  <title>Fieldnote · Evaluation ${esc(d.id)}</title><style>${css}</style></head>
  <body><main><header><div class="brand"><b>✳</b>Fieldnote &nbsp; / &nbsp; Evaluation</div><small>${esc(d.started.slice(0, 16).replace("T", " "))} UTC · ${esc(d.mode)} · ${esc(d.revision)}</small></header>
- <div class="title"><div><h1>${d.mode === "offline" ? "Offline regression tests" : "Chatbot evaluation"}</h1><p class="muted">${esc(compare)}</p></div>
- ${m.ready ? tag("PASS") : '<span class="tag FAIL">' + (!m.complete ? "INCOMPLETE" : d.mode === "offline" ? "OFFLINE ONLY" : "RELEASE BLOCKED") + "</span>"}</div>
- <div class="grid">${card("Scenarios passed", pct(o), count(o) + " across all checks")}${card("Required scenarios", count(k), k.total - k.passed + " need attention")}${card("Attempts passed", pct(a), count(a) + " attempts")}${d.mode === "full" ? card("Judge acceptance", pct(g), count(g) + " submitted answers") : card("Live evaluation", "Off", "No model calls")}</div>
+ <div class="title"><div><h1>${title}</h1><p class="muted">${esc(compare)}</p></div>
+ ${m.ready ? tag("PASS") : '<span class="tag ' + (m.complete && d.mode !== "full" ? "REVIEW" : "FAIL") + '">' + badge + "</span>"}</div>
+ <div class="grid">${card(focused ? "Prompts passed" : "Scenarios passed", pct(o), count(o) + " across all checks")}${card(focused ? "Selected prompts" : "Required scenarios", count(k), k.total - k.passed + " need attention")}${card("Attempts passed", pct(a), count(a) + " attempts")}${lastCard}</div>
+ ${focused ? '<p class="explain">Two prompts only, one attempt each. Local checks verify the boundary result, the recommended rates and recognized comparison phrases. Inspect the explanation in the response. Only a full run can clear release.</p>' : ""}
  ${original ? '<p class="explain"><b>Reviewed baseline</b> · Before rechecks, ' + count(original.overall) + " scenarios passed and the judge accepted " + count(original.graded) + ' answers. <a href="#method">See review details</a></p>' : ""}
  <p class="explain">${o.passed} passed · ${o.failed} failed · ${o.review} to review · ${o.blocked} blocked. A scenario passes only when every required attempt passes. The suite pass rate measures these tests only.</p>
  ${d.errors?.length ? "<pre>" + esc(d.errors.join("\n")) + "</pre>" : ""}
@@ -322,12 +345,12 @@ export function report(dir) {
  <input type="search" aria-label="Search scenarios" placeholder="Find a test or trace" id="search"></div>
  <p class="explain" id="count" aria-live="polite"></p>${cases}
  <section id="method" class="section method"><h2>Run details</h2>
- <p><b>Coverage</b> · ${esc(d.mode)} · seed ${d.seed} · ${d.repeats} trials for high-risk live cases · desktop 1280 × 850 · mobile 390 × 844. Each attempt uses isolated synthetic data or a fresh chat.</p>
- <p>Browser controls use scripted model replies with the real Java service, ADK, SQLite and Python MCP. D3 and U7 exercise real inference in Chrome. Other live journeys use HTTP and the CLI. Offline runs omit live scenarios.</p>
+ <p><b>Coverage</b> · ${esc(d.mode)} · seed ${d.seed} · ${focused ? "D1 boundary and D5 recommendation only" : "desktop 1280 × 850 · mobile 390 × 844"}. Each attempt uses isolated synthetic data or a fresh chat.</p>
+ ${focused ? "<p>Live inference through HTTP, Java, ADK, SQLite and Python MCP. No browser or paid judge. Stop before the next request at " + nf(d.limits.tokens) + " reported tokens.</p>" : "<p>Browser controls use scripted model replies with the real Java service, ADK, SQLite and Python MCP. D3 and U7 exercise real inference in Chrome. Offline runs omit live scenarios.</p>"}
  <p><b>Live model</b> · ${esc(d.model)} · ${u.model} calls · ${nf(u.modelTokens)} reported tokens. <b>Judge</b> · ${esc(d.judgeModel)} · ${u.judge} calls · ${nf(u.judgeTokens)} reported tokens.</p>
  <p>Live run time from submission to observed completion, including tool and clarification waits · median ${time(m.medianMs)} · p95 ${time(m.p95Ms)} · ${m.observed} run records. ${u.missing} responses without token counts.</p>
  <p>Judge acceptance includes answers sent for grading, with malformed grades counted as unconfirmed. Calibration controls are excluded. Runs that stopped before grading affect the scenario and attempt rates. Model and judge may share biases. Deterministic checks can still fail an accepted answer.</p>
- <p>Run <code>./evaluate.sh${d.mode === "offline" ? " --offline" : ""}</code> with the same seed, trials and model configuration. Compare with the previous complete run of the same mode, suite version, seed, trial count and judge. Checks stop within a journey when a prerequisite fails.</p>
+ <p>Run <code>./evaluate.sh${d.mode === "offline" ? " --offline" : focused ? " --focused" : ""}</code> with the same seed, trial count (${d.repeats}) and model configuration. Compare with the previous complete run of the same mode, suite version, seed, trial count and judge. Checks stop within a journey when a prerequisite fails.</p>
  ${audit ? "<p><b>Evidence review</b> · " + esc(audit.note) + "</p>" : ""}
  <p>App <code>${esc(d.appHash)}</code> · UI <code>${esc(d.uiHash)}</code> · run <code>${esc(d.id)}</code></p></section>
  <footer>Local evaluation · screenshots embedded · answers and traces truncated where appropriate</footer>

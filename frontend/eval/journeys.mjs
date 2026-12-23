@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { fixtures, until } from "./runtime.mjs";
 import { seed } from "./suite.mjs";
-import { question, clarification, marker, wide } from "./scripted.mjs";
+import { question, clarification, marker, wide, replayDataErrors } from "./scripted.mjs";
 const notice = (p) => p.locator(".notice");
 const active = (p) => p.locator("article").last();
 const answered = (p) => active(p).locator(".answer").waitFor();
@@ -381,6 +381,7 @@ async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
     verified.run.answer || verified.run.error,
   );
   await p.locator(".answer").filter({ hasText: "105 of the 150" }).waitFor();
+  await replayDataErrors(c, lab);
 }
 
 async function U8({ p, c, lab, controls, input, shot, ready }) {

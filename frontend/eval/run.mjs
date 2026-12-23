@@ -2,13 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { Suite, seed, repeats } from "./suite.mjs";
-import { Lab, fixtures, exec, clean, canPay, usage, model, judgeModel } from "./runtime.mjs";
-import { liveCases } from "./live.mjs";
+import { Suite, seed, repeats, focusCases } from "./suite.mjs";
+import { Lab, fixtures, exec, clean, canPay, usage, model, judgeModel, focused } from "./runtime.mjs";
+import { liveCases, runData } from "./live.mjs";
 
 const args = process.argv.slice(2);
-if (args.some((x) => !["--offline", "--report"].includes(x) && !/^--resume=[0-9TZ-]+$/.test(x)))
-  throw Error("Usage: ./evaluate.sh [--offline] [--resume=RUN_ID] [--report]");
+if (
+  (focused && args.includes("--offline")) ||
+  args.some((x) => !["--offline", "--focused", "--report"].includes(x) && !/^--resume=[0-9TZ-]+$/.test(x))
+)
+  throw Error("Usage: ./evaluate.sh [--offline | --focused] [--resume=RUN_ID] [--report]");
 const offline = args.includes("--offline");
 const resume = args.find((x) => x.startsWith("--resume="))?.split("=")[1];
 const stamp = new Date().toISOString();
@@ -47,7 +50,7 @@ const meta = {
   started: stamp,
   revision: exec("git", ["rev-parse", "--short", "HEAD"]),
   appHash: digest.digest("hex").slice(0, 12),
-  mode: offline ? "offline" : "full",
+  mode: offline ? "offline" : focused ? "focused" : "full",
   schema: 1,
 };
 const suite = new Suite(dir, meta);
@@ -99,20 +102,33 @@ try {
   let built = false;
   await stage("Build", async () => {
     exec("node", ["--test", "frontend/eval/score.test.mjs"]);
-    if (!fs.existsSync("frontend/node_modules/.bin/vite")) exec("npm", ["--prefix", "frontend", "ci"]);
-    exec("npm", ["--prefix", "frontend", "run", "build"]);
+    if (!focused) {
+      if (!fs.existsSync("frontend/node_modules/.bin/vite")) exec("npm", ["--prefix", "frontend", "ci"]);
+      exec("npm", ["--prefix", "frontend", "run", "build"]);
+    }
     exec("mvn", ["-q", "test-compile", "dependency:build-classpath", "-Dmdep.outputFile=target/eval-cp"]);
     built = true;
   });
-  if (!offline) {
+  if (focused) {
+    if (!canPay) errors.push("Set SARVAM_API_KEY or SARVAM_ENV_FILE to enable focused live checks");
+    else if (built)
+      await stage("Focused", () =>
+        withLab("agent", true, async (lab) => {
+          for (const id of Object.keys(focusCases)) {
+            await suite.run(id, "live 1", (c) => runData(lab, c, id, true));
+            if (lab.fault) break;
+          }
+        }),
+      );
+  } else if (!offline) {
     if (canPay) {
       if (!skip("J1", "controls")) await suite.calibrate();
       if (built)
         await stage("Live", () => withLab("agent", true, (lab) => liveCases(suite, lab, () => true)));
     } else errors.push("Set SARVAM_API_KEY or SARVAM_ENV_FILE to enable live tests");
   }
-  await stage("Local gates", async () => (await import("./gates.mjs")).gates(suite, built));
-  if (built) {
+  if (!focused) await stage("Local gates", async () => (await import("./gates.mjs")).gates(suite, built));
+  if (built && !focused) {
     await stage("Browser", async () => {
       const { browserCases } = await import("./browser.mjs");
       await browserCases(suite, withLab, skip, stage);

@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { until, fixtures } from "./runtime.mjs";
+import { recommendation, runData, sla } from "./live.mjs";
 
 export const marker = "sk_synthetic_local_12345";
 export const question = "Count support conversations";
@@ -49,6 +50,37 @@ export function script(lab) {
     const text = (content) => result({ content });
     if (holds.has(q)) await holds.get(q).promise;
     if (q === "Timeout") await sleep(4700);
+    if (q === sla) {
+      // Reproduce the unwarranted clarification after schema discovery.
+      if (!done) return result(tool("describe_table", { table: "chats" }));
+      const calls = body.messages.flatMap((msg) => msg.tool_calls || []).map((t) => t.function.name);
+      if (!calls.includes("ask_user"))
+        return result(
+          tool("ask_user", { question: "Use human_seconds alone or bot_seconds + human_seconds?" }),
+        );
+      if (!calls.includes("execute_readonly_sql"))
+        return result(
+          sql(
+            "SELECT queue, sum(human_seconds<=300), count(*), 100.0*sum(human_seconds<=300)/count(*) FROM chats GROUP BY queue",
+          ),
+        );
+      return text("|Queue|Met|Total|Rate|\n|---|---|---|---|\n|Test|2|5|40%|");
+    }
+    if (q === recommendation) {
+      if (!done)
+        return result(
+          sql(
+            "SELECT queue, 100.0*sum(first_human_reply_seconds<=300)/count(*) AS pct_within_5min FROM conversations GROUP BY queue",
+          ),
+        );
+      return text(
+        "Returns at 80% is the worst.\n**Delivery** is second worst at 85%. It trails Returns by 5 percentage points.",
+      );
+    }
+    if (m.includes("percentage-point comparison contradicts"))
+      return text(
+        "Prioritize the two lowest rates.\n1. Returns at 80% had the lowest rate.\n2. Delivery at 85% was next.",
+      );
     if (q === "Check combined misses") {
       if (!done)
         return result(
@@ -100,6 +132,25 @@ export function script(lab) {
       holds.clear();
     },
   };
+}
+
+export async function replayDataErrors(c, lab) {
+  if (lab.live) throw Error("Replays require the scripted transport");
+  await runData(lab, c, "D1", true);
+  const first = c.steps.findLast((s) => s.runId);
+  c.check(
+    "Invented timing sum skipped before pausing",
+    first.trace.some((t) => t.name === "ask_user" && t.status === "SKIPPED") &&
+      first.trace.some((t) => t.name === "execute_readonly_sql" && t.output?.includes("2, 5, 40")),
+  );
+  await runData(lab, c, "D5", true);
+  const second = c.steps.findLast((s) => s.runId);
+  c.check(
+    "Contradictory comparison corrected in the original run",
+    second.trace.filter((t) => t.name === "execute_readonly_sql").length === 1 &&
+      second.answer.includes("Prioritize the two lowest rates") &&
+      !second.answer.includes("trails"),
+  );
 }
 
 // Keep the actual MCP exchange intact. Pause one tool request before delivery.
