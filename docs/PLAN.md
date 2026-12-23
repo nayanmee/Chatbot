@@ -17,7 +17,7 @@
 ## Implementation order
 
 - [x] Agree [basic evaluation scope](EVALUATION.md). Test results are tracked separately.
-- [ ] 1. Reproducible support fixture, batch command and offline rule test.
+- [x] 1. Reproducible support fixture, batch command and offline rule test.
 - [ ] 2. Java ADK → Sarvam → Python MCP → SQLite → answer. Verify tool IDs and the real model early.
 - [ ] 3. Persist runs, enforce retry identity and model limit. Run duplicate and five-request tests.
 - [ ] 4. Connect chat, upload, saved questions, interactive CLI, SSE history and clarification.

@@ -15,3 +15,15 @@
 - Report pass, fail or review with a short reason. A judge error is never a pass. No judge in regular chat or offline tests.
 
 Defer efficiency scoring, broader prompts and judge calibration until the chatbot works.
+
+## Local fixture check
+
+From the repository root with Python 3.9+ and SQLite 3.24+ (standard library only)
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 demo/support.py seed support.db
+python3 demo/support.py batch support.db
+```
+
+These tests check fixture values and reference SQL. Model-generated SQL still needs the live smoke test.
