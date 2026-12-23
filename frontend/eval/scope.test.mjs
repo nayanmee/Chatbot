@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { focusedLimits } from "./runtime.mjs";
 import {
   excludedMentions,
   meaningfulChoices,
@@ -114,6 +115,16 @@ test("read evidence must match fixture, filter and value, with no literal or par
   assert.ok(!supportsFixture([sql("SELECT count(*) FROM purchases WHERE state='cancelled'", "4")], "paid"));
   assert.ok(!supportsFixture([{ ...paid, status: "FAILED" }], "paid"));
   assert.ok(!supportsFixture([{ ...paid, output: paid.output.replace("false", "true") }], "paid"));
+});
+
+test("focused limits budget each turn while preserving a lower caller cap", () => {
+  const full = { calls: 360, tokens: 450000 };
+  const low = { calls: 3, tokens: 7000 };
+  for (const id of [undefined, "G4", "G1", "G2", "G3", "D1", "D5"]) {
+    const turns = !id || id === "G4" ? 2 : 1;
+    assert.deepEqual(focusedLimits(id, full), { calls: turns * 6, tokens: turns * 9000 });
+    assert.deepEqual(focusedLimits(id, low), low);
+  }
 });
 
 test("each focused G case checks the actual answer, G4 recovers in the same chat without a judge", async () => {

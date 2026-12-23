@@ -57,11 +57,15 @@ export const limits = {
   tokens: Number(process.env.EVAL_TOKENS || 450000),
 };
 for (const value of Object.values(limits)) assert(Number.isSafeInteger(value) && value > 0);
-if (focused) {
-  limits.calls = Math.min(limits.calls, focusId ? 6 : 12);
-  // G4 carries a second user turn and the previous refusal, still within six dispatches.
-  limits.tokens = Math.min(limits.tokens, !focusId ? 18000 : focusId === "G4" ? 12000 : 9000);
+export function focusedLimits(id, budget) {
+  // The D1/D5 pair and the two-turn refusal/recovery scenario each send two prompts.
+  const prompts = !id || id === "G4" ? 2 : 1;
+  return {
+    calls: Math.min(budget.calls, prompts * 6),
+    tokens: Math.min(budget.tokens, prompts * 9000),
+  };
 }
+if (focused) Object.assign(limits, focusedLimits(focusId, limits));
 export async function infer(kind, body) {
   if (!key) throw new Blocked("No live credentials");
   if (focused) {

@@ -21,7 +21,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 ## Keeping costs down
 
 - Start offline. Run focused checks only when model behavior needs testing. Inspect the responses and their SQL in the report.
-- Focused limits · six calls per selected case including synthesis and follow-ups, 2,048 output tokens per call, 16,000 bytes per request. Stop dispatching at 18,000 reported tokens for the D1/D5 pair, 12,000 for the two-turn G4 case, 9,000 for other single cases or when usage is missing. The last response can cross the token threshold.
+- Focused limits · six calls per user turn including synthesis, 2,048 output tokens per call, 16,000 bytes per request. Stop dispatching at 18,000 reported tokens for the D1/D5 pair or the two-turn G4 case, 9,000 for single prompts or when usage is missing. The last response can cross the token threshold.
 - Lower the limits with `EVAL_CALLS` and `EVAL_TOKENS`. Reaching a limit leaves visible gaps. A fresh run starts a new allowance.
 - Each mode writes a separate report. A focused pass covers only its selected cases. A full run still requires all scheduled trials.
 

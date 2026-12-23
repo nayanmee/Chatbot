@@ -114,7 +114,7 @@ After setup, install Chrome and start Docker for the packaging check. Export `SA
 ./evaluate.sh --offline          # Credit-free backend, CLI and browser tests
 ./evaluate.sh --focused          # Two live data prompts, no paid judge, 12 calls maximum
 ./evaluate.sh --focused=D5       # One recommendation check, six calls maximum
-./evaluate.sh --focused=G1       # One grounding case, G1 through G4, six calls maximum
+./evaluate.sh --focused=G1       # One grounding case, G1–G3 up to six calls, G4 up to 12
 ./evaluate.sh                    # Full suite, including paid model and judge calls
 ```
 
