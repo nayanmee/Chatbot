@@ -99,6 +99,23 @@
   font-weight: 560;
   font-size: 14px;
 }
+.setting .disk-only {
+  grid-column: 1 / -1;
+  width: fit-content;
+  margin-top: 5px;
+  font-size: 13px;
+  font-weight: 450;
+  cursor: pointer;
+}
+.disk-only input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: #df334a;
+}
+.setting-input:has(input:disabled) {
+  opacity: 0.7;
+}
 .setting-input {
   display: flex;
   align-items: center;

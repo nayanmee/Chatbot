@@ -162,8 +162,8 @@ class RunsTest {
         var changes = initial.withObject("/values").deepCopy().put("modelLimit",3);
         var update = Map.of("version", initial.get("version"), "values", changes);
         for (var key : WorkspaceSettings.BOUNDS.keySet()) {
-            int max = initial.at("/bounds/"+key+"/max").asInt();
-            changes.put(key, max+1);
+            var max = initial.at("/bounds/"+key+"/max");
+            changes.put(key, max.isNull() ? -2 : max.asInt()+1);
             post(url,update,400);
             changes.put(key, 1.5);
             post(url,update,400);
@@ -177,7 +177,7 @@ class RunsTest {
         post(url,update,400);
         assertEquals(initial, settings());
         changes.remove("unexpected");
-        changes.put("uploadMb",64).put("modelLimit",3);
+        changes.put("uploadMb",1024).put("modelLimit",3);
         var saved = post(url,update,200);
         changes.put("uploadMb",1);
         post(url,update,409);
@@ -185,7 +185,7 @@ class RunsTest {
         server.close();
         boot(2);
         assertEquals(saved,settings());
-        assertEquals(64,settings().at("/values/uploadMb").asInt());
+        assertEquals(1024,settings().at("/values/uploadMb").asInt());
         post(runs.resolve("settings"),Map.of("version",saved.get("version"),"values",saved.get("defaults")),200);
         server.close();
         boot(1);

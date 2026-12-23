@@ -12,23 +12,28 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/settings")
 final class WorkspaceSettings {
     static final int MAX_COLUMNS = 2000;
-    static final int MAX_UPLOAD_MB = 512;
+    static final int DISK_ONLY = -1;
 
-    record Range(int min, int max) {
+    record Range(int min, Integer max) {
         boolean accepts(Object value) {
-            return value instanceof Integer n && n >= min && n <= max;
+            return value instanceof Integer n && n >= min && (max == null || n <= max);
         }
     }
     static final Map<String,Range> BOUNDS = Map.of(
         "modelLimit", new Range(1,16), "maxModelCalls", new Range(2,50),
-        "uploadMb", new Range(1,MAX_UPLOAD_MB), "maxColumns", new Range(1,MAX_COLUMNS),
+        "uploadMb", new Range(1,null), "maxColumns", new Range(1,MAX_COLUMNS),
         "compactTokens", new Range(1,64000), "recentTurns", new Range(1,20));
 
     record Values(int modelLimit, int maxModelCalls, int uploadMb, int maxColumns,
                   int compactTokens, int recentTurns) {
+        long uploadBytes() {
+            return uploadMb == DISK_ONLY ? Long.MAX_VALUE : uploadMb * 1024L * 1024;
+        }
+
         static Values parse(Map<?,?> fields) {
             if (!fields.keySet().equals(BOUNDS.keySet()) ||
-                !BOUNDS.entrySet().stream().allMatch(e -> e.getValue().accepts(fields.get(e.getKey()))))
+                !BOUNDS.entrySet().stream().allMatch(e -> e.getValue().accepts(fields.get(e.getKey()))
+                    || (e.getKey().equals("uploadMb") && Integer.valueOf(DISK_ONLY).equals(fields.get("uploadMb")))))
                 throw new IllegalArgumentException("Expected all six limits as whole numbers within range.");
             return new Values((int) fields.get("modelLimit"), (int) fields.get("maxModelCalls"),
                 (int) fields.get("uploadMb"), (int) fields.get("maxColumns"),

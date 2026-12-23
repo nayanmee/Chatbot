@@ -8,6 +8,7 @@ const java = {
     "interactiveSlotAndFailureCleanupAtLimitOne",
     "settingsValidateAtomicallyAndSurviveRestart",
     "uploadLimitsApplyToNewDatasetsOnly",
+    "diskOnlyModeAndStagingCapacity",
     "invalidUploadsExplainWhatToChange",
   ],
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",

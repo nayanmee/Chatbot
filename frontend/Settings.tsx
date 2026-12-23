@@ -28,7 +28,7 @@ const sections = [
       [
         "uploadMb",
         "Maximum file size",
-        "Largest SQLite file accepted in a single upload.",
+        "Allow space for the temporary upload and the saved database.",
         "MB",
       ],
       [
@@ -65,17 +65,32 @@ type Snapshot = {
   version: number;
   values: Values;
   defaults: Values;
-  bounds: Record<Key, { min: number; max: number }>;
+  bounds: Record<Key, { min: number; max: number | null }>;
 };
+const DISK_ONLY = -1;
 const keys = sections.flatMap(({ fields }) => fields.map(([key]) => key));
 
 export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [draft, setDraft] = useState<Values>();
+  const [diskOnly, setDiskOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
+
+  function edit(values: Values, defaults: Values) {
+    const useDisk = values.uploadMb === DISK_ONLY;
+    setDiskOnly(useDisk);
+    setDraft(
+      useDisk
+        ? {
+            ...values,
+            uploadMb: defaults.uploadMb > 0 ? defaults.uploadMb : 32,
+          }
+        : values,
+    );
+  }
 
   async function load() {
     setError("");
@@ -86,7 +101,7 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
       if (!r.ok) throw Error();
       const next: Snapshot = await r.json();
       setSnapshot(next);
-      setDraft(next.values);
+      edit(next.values, next.defaults);
     } catch {
       setError(
         "Could not load workspace settings. Check the server and retry.",
@@ -103,12 +118,16 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
 
   function valid(key: Key) {
     if (!snapshot || !draft) return false;
+    if (key === "uploadMb" && diskOnly) return true;
     const { min, max } = snapshot.bounds[key];
     return (
-      Number.isInteger(draft[key]) && draft[key] >= min && draft[key] <= max
+      Number.isSafeInteger(draft[key]) &&
+      draft[key] >= min &&
+      (max == null || draft[key] <= max)
     );
   }
-  const changed = keys.some((key) => draft?.[key] !== snapshot?.values[key]);
+  const values = diskOnly && draft ? { ...draft, uploadMb: DISK_ONLY } : draft;
+  const changed = keys.some((key) => values?.[key] !== snapshot?.values[key]);
   const canSave = changed && keys.every(valid) && !saving && !stale;
 
   async function save(event: FormEvent) {
@@ -120,7 +139,7 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
       const r = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ version: snapshot.version, values: draft }),
+        body: JSON.stringify({ version: snapshot.version, values }),
       });
       if (r.ok) {
         onClose(true);
@@ -180,8 +199,11 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                 </legend>
                 {fields.map(([key, title, description, unit]) => {
                   const { min, max } = snapshot.bounds[key];
+                  const automatic = key === "uploadMb" && diskOnly;
                   const range =
-                    min.toLocaleString() + "–" + max.toLocaleString();
+                    max == null
+                      ? "Minimum " + min + " MB"
+                      : min.toLocaleString() + "–" + max.toLocaleString();
                   const invalid = !valid(key);
                   return (
                     <div key={key} className="setting">
@@ -196,7 +218,9 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                             name={key}
                             id={key}
                             min={min}
-                            max={max}
+                            max={max ?? undefined}
+                            disabled={automatic}
+                            placeholder={automatic ? "No size cap" : ""}
                             step={1}
                             required
                             inputMode="numeric"
@@ -204,7 +228,11 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                               key + "-description " + key + "-range"
                             }
                             aria-invalid={invalid}
-                            value={Number.isNaN(draft[key]) ? "" : draft[key]}
+                            value={
+                              automatic || Number.isNaN(draft[key])
+                                ? ""
+                                : draft[key]
+                            }
                             onChange={(e) => {
                               setDraft({
                                 ...draft,
@@ -213,14 +241,33 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                               setError("");
                             }}
                           />
-                          <span>{unit}</span>
+                          {!automatic && <span>{unit}</span>}
                         </div>
-                        <small id={key + "-range"}>{range}</small>
+                        <small id={key + "-range"}>
+                          {automatic ? "Disk space only" : range}
+                        </small>
                       </div>
+                      {key === "uploadMb" && (
+                        <label className="disk-only">
+                          <input
+                            type="checkbox"
+                            checked={diskOnly}
+                            onChange={(event) =>
+                              setDiskOnly(event.target.checked)
+                            }
+                          />
+                          Use available disk space
+                        </label>
+                      )}
                       {invalid && (
                         <p className="setting-error" role="alert">
-                          Use a whole number from {min.toLocaleString()} to{" "}
-                          {max.toLocaleString()}.
+                          {max == null
+                            ? "Enter a positive whole number of MB."
+                            : "Use a whole number from " +
+                              min.toLocaleString() +
+                              " to " +
+                              max.toLocaleString() +
+                              "."}
                         </p>
                       )}
                     </div>
@@ -245,7 +292,7 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
             className="restore"
             disabled={!snapshot || saving || stale}
             onClick={() => {
-              setDraft(snapshot?.defaults);
+              if (snapshot) edit(snapshot.defaults, snapshot.defaults);
               setError("");
             }}
           >

@@ -98,7 +98,7 @@ final class Datasets {
     @PostMapping("/datasets")
     Dataset upload(@RequestParam("file") MultipartFile file) throws IOException {
         var limits = settings.values();
-        long maxBytes = limits.uploadMb() * 1024L * 1024;
+        long maxBytes = limits.uploadBytes();
         if (file.getSize() > maxBytes) throw new MaxUploadSizeExceededException(maxBytes);
         String name = Objects.toString(file.getOriginalFilename(),"");
         if (!name.matches("(?i)[^/\\\\]{1,120}\\.(db|sqlite|sqlite3)"))
@@ -136,8 +136,8 @@ final class UploadErrors {
     Map<String,String> tooLarge(MaxUploadSizeExceededException error) {
         long bytes = error.getMaxUploadSize();
         long mb = bytes > 0 ? bytes / (1024L * 1024) : settings.values().uploadMb();
-        return Map.of("error", "This file exceeds the current upload limit of " + mb + " MB."
-            + (mb < WorkspaceSettings.MAX_UPLOAD_MB ? " Adjust it in Settings under Dataset uploads." : ""));
+        return Map.of("error", mb > 0 ? "This file exceeds the current upload limit of " + mb
+            + " MB. Adjust it in Settings under Dataset uploads." : "The server rejected the upload size.");
     }
 
     @ExceptionHandler(Datasets.InvalidDataset.class)

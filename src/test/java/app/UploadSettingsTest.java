@@ -74,7 +74,7 @@ class UploadSettingsTest {
         }
         assertTrue(Files.size(file) > 32L * 1024 * 1024);
         assertTrue(upload(file, 413).path("error").asText().contains("32 MB"));
-        configure(33, 4);
+        configure(1024, 4);
         String id = upload(file, 200).get("id").asText();
         configure(33, 3);
         assertTrue(upload(file, 400).path("error").asText().contains("3 columns"));
@@ -85,6 +85,21 @@ class UploadSettingsTest {
         try (var files = Files.list(dir.resolve("datasets"))) {
             assertEquals(1, files.count(), "Failed uploads must leave no temporary files");
         }
+    }
+
+    @Test void diskOnlyModeAndStagingCapacity() throws Exception {
+        assertEquals(500, UploadGuard.capacity(1000, 1000, true));
+        assertEquals(800, UploadGuard.capacity(800, 1000, false));
+        assertEquals(700, UploadGuard.capacity(1000, 700, false));
+        configure(WorkspaceSettings.DISK_ONLY,500);
+        assertEquals(-1, get("settings").at("/values/uploadMb").asInt());
+        assertTrue(get("settings").at("/bounds/uploadMb/max").isNull());
+        assertEquals(Long.MAX_VALUE,server.getBean(WorkspaceSettings.class).values().uploadBytes());
+        Path file = dir.resolve("sample.db");
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file)) {
+            db.createStatement().execute("CREATE TABLE sample(name TEXT)");
+        }
+        assertTrue(upload(file,200).has("id"));
     }
 
     @Test void invalidUploadsExplainWhatToChange() throws Exception {

@@ -48,7 +48,7 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - `POST /api/settings` → version and all six values. Reject invalid input (400) and stale edits (409). Commit one SQLite row before applying the update.
 - Resize the shared fair semaphore in place. Lowering capacity lets existing calls finish while new calls wait.
 - Snapshot call and memory limits per run through clarification. Restart interrupts pending runs and discards those snapshots.
-- Validate uploads against current limits. Read existing schemas up to the fixed 2,000-column ceiling. Multipart transport allows up to 512 MB per file and spools to disk.
+- Uploads → require multipart Content-Length. Check temporary and dataset storage before spooling, reserve space for concurrent transfers and enforce the exact file size after parsing. `uploadMb=-1` skips only the numeric size cap. Existing schemas remain readable up to 2,000 columns.
 
 ## Context and answer checks
 

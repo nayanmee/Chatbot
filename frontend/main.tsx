@@ -672,12 +672,6 @@ function App() {
               e.target.value = "";
               if (f)
                 act("upload", async (current) => {
-                  if (f.size > 512 * 1024 * 1024) {
-                    note(
-                      "Upload failed. The maximum supported file size is 512 MB.",
-                    );
-                    return;
-                  }
                   setTransfer(f.name);
                   toggle(false);
                   menu(false);
