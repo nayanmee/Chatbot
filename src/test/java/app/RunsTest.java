@@ -831,6 +831,33 @@ class RunsTest {
         assertFalse(checks.needsEvidence("300 of 1,200 conversations"));
     }
 
+    @Test void schemaHintsAreBoundedStructuralAndRunLocal() {
+        var store = new RunStore(dir.resolve("schema.db").toString());
+        var run = store.accept(new RunStore.Request(UUID.randomUUID(),UUID.randomUUID(),
+            "Rank the teams",null,RunStore.Source.WEB)).run();
+        var tools = new ChatTools(store.memory,run);
+        var args = Map.<String,Object>of("table","events");
+        var rows = Map.of("text_output",List.of(Map.of("rows",List.of(List.of("private row")))));
+        tools.observeSchema("preview_table",args,rows);
+        tools.observeSchema("execute_readonly_sql",args,rows);
+        assertTrue(tools.schemaHints().isEmpty());
+        tools.observeSchema("list_tables",Map.of(),Map.of("text_output",List.of(
+            Map.of("rows",List.of(List.of("events"),List.of("teams"))))));
+        var columns = Map.of("text_output",List.of(Map.of("rows",List.of(
+            List.of("score","INTEGER",0),List.of("id","TEXT",1)),"truncated",true)));
+        tools.observeSchema("describe_table",args,columns);
+        tools.observeSchema("describe_table",args,columns);
+        assertEquals("Tables: events, teams\nTable events: score INTEGER, id TEXT, …",tools.schemaHints());
+        for (int i=0; i<100; i++) tools.observeSchema("describe_table",Map.of("table","extra_table_"+i),columns);
+        assertTrue(tools.schemaHints().length()<=4096);
+        assertTrue(tools.schemaHints().contains("extra_table_99"));
+        assertFalse(tools.schemaHints().contains("Table events:"));
+        store.finish(run.id(),"OK",null);
+        var next = store.accept(new RunStore.Request(UUID.randomUUID(),run.chatId(),
+            "Next turn",null,RunStore.Source.WEB)).run();
+        assertTrue(new ChatTools(store.memory,next).schemaHints().isEmpty());
+    }
+
     @Test void onlyInventedSumsOfDiscoveredAlternativesGetOneReconsideration() {
         var store = new RunStore(dir.resolve("state.db").toString());
         var schema = Map.of("text_output",List.of(Map.of("rows",List.of(
@@ -842,7 +869,7 @@ class RunsTest {
                 null,RunStore.Source.WEB)).run();
             var tools = new ChatTools(store.memory,run);
             assertFalse(tools.rejectSum(prompt));
-            tools.observeSchema(schema);
+            tools.observeSchema("describe_table",Map.of("table","events"),schema);
             assertFalse(tools.rejectSum("Which field, phone_seconds or email_seconds?"));
             assertFalse(tools.rejectSum("other_seconds + phone_seconds?"));
             boolean specific = question.equals("Average phone delay?") || question.equals("Average wait for phone customers?");

@@ -116,8 +116,13 @@ export function script(lab) {
         );
       return text("Together they account for 105 of the 150 total misses (70%).");
     }
-    if (q === "Open question" && !m.includes("Custom answer"))
+    if (q === "Open question" && !m.includes("Custom answer")) {
+      const description = body.tools.find((t) => t.function.name === "execute_readonly_sql")?.function.description;
+      if (!description?.includes("5s") || !description.includes("LIKE") || !description.includes("substr"))
+        throw Error("The SQL constraints did not reach the model");
+      if (!done) return result(tool("describe_table", { table: "conversations" }));
       return result(tool("ask_user", { question: "What time range?", options: [] }));
+    }
     if (q === "Clarify" && !m.includes("Use the human reply")) {
       const schema = body.tools.find((t) => t.function.name === "ask_user").function.parameters;
       if (!schema.required?.includes("options") || schema.properties.options.items?.type !== "string")

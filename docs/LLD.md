@@ -44,7 +44,7 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 ## Implemented chat lifecycle
 
 - SQLite runs hold full turn history. Rehydrate ADK with the same chat ID and completed interactive turns. Saved executions use an isolated session ID.
-- Long-running ask_user → atomic pending question and WAITING_FOR_USER. Reply transaction matches run + call ID and requeues once. A fresh ADK invocation sees the clarification and may repeat discovery. Model-call budget spans invocations.
+- Long-running ask_user → atomic pending question and WAITING_FOR_USER. Reply transaction matches run + call ID and requeues once. A fresh ADK invocation gets the confirmed meaning and schema hints from that run. Model-call budget spans invocations.
 - Durable trace rows record waits, model requests, compaction and tool calls. SSE reads a consistent snapshot every 150 ms per connected viewer and sends only changes, plus heartbeat comments.
 - One application database per instance. Restart interrupts unfinished runs and open trace rows. No automatic provider replay.
 
@@ -54,6 +54,8 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 {"question":"Which response should I use?","options":["First human reply","First bot reply"]}
 ```
 
+- Subjective ranking with no confirmed metric → ask before reading rows. Ambiguous column meaning → inspect relevant schema first.
+- Keep up to 4,096 characters of recent table, column and type hints per active run. Drop them at completion or restart. Every new run discovers fresh schema through MCP.
 - Both fields required. Question up to 2,000 characters. Up to 12 distinct, nonblank single-line options of at most 500 characters each. Use `[]` for open questions.
 - Invalid arguments → tool feedback within the remaining call budget. A valid call stores the prompt and ordered options atomically. SSE and snapshots include the call ID.
 - Web → select, optionally edit, then reply. CLI → enter a listed number or custom text. The submitted text becomes the clarification in memory.
@@ -74,5 +76,6 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
 - **Clarification** · If a proposed sum uses two parallel columns discovered together and the request names one qualifier, ask the model to reconsider once. Trace this as skipped. A remaining ambiguity goes to the user.
 - **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts and conflicting percentage comparisons share one correction attempt within the remaining budget.
+- **SQL** · MCP advertises its allowed functions, time and output limits. Timeouts suggest simplifying the query or asking the user to narrow the scope.
 - **Model output** · Reject blank answers and DSML tool markup before Markdown formatting. Never run SQL from answer text. If correction fails or no calls remain, show a failure. Preserve older records and traces, show invalid answers as failed and omit them from chat memory.
 - **List only** · Keep one Markdown table for explicit list-only requests. Preserve prose when explanation is requested or table boundaries are unclear.

@@ -1,11 +1,15 @@
+import asyncio
 import json
+import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from demo.support import populate
-from mcp_server.server import query
+from mcp_server.server import FUNCTIONS, execute_readonly_sql, query, server
 
 
 class DatasetToolsTest(unittest.TestCase):
@@ -33,3 +37,25 @@ class DatasetToolsTest(unittest.TestCase):
                 query(self.path, 'sql', sql)
         result = json.loads(query(self.path, 'sql', 'SELECT count(*) FROM conversations'))
         self.assertEqual([[1200]], result['rows'])
+
+    def test_sql_tool_advertises_enforced_limits(self):
+        tools = asyncio.run(server.list_tools())
+        description = next(t.description for t in tools if t.name == 'execute_readonly_sql')
+        for detail in ['5s', '100 rows', '65536 JSON bytes', ' '.join(sorted(FUNCTIONS)),
+                       'LIKE and instr are blocked', 'substr']:
+            self.assertIn(detail, description)
+        for predicate in ["queue LIKE 'Ret%'", "instr(queue, 'Ret') = 1"]:
+            with self.subTest(predicate=predicate), self.assertRaises(sqlite3.Error):
+                query(self.path, 'sql', 'SELECT count(*) FROM conversations WHERE ' + predicate)
+        rows = query(self.path, 'sql', "SELECT count(*) FROM conversations WHERE substr(queue,1,3)='Ret'")
+        self.assertEqual([[300]], json.loads(rows)['rows'])
+
+    def test_timeout_reports_how_to_reduce_work(self):
+        request = SimpleNamespace(headers={'x-service-token': 'local', 'x-dataset-id': 'support'})
+        ctx = SimpleNamespace(request_context=SimpleNamespace(request=request))
+        with patch.dict(os.environ, MCP_TOKEN='local', DATASET_ROOT=str(self.path.parent)), \
+                patch('mcp_server.server.time') as clock:
+            # Cross the deadline at the first progress callback without sleeping.
+            clock.monotonic.side_effect = [0, 6]
+            with self.assertRaisesRegex(ValueError, 'exceeded 5s.*narrower scope'):
+                asyncio.run(execute_readonly_sql('SELECT sum(first_human_reply_seconds) FROM conversations', ctx))

@@ -23,7 +23,7 @@
 | MVC + virtual threads | Fits blocking JDBC and supports SSE | SSE writes can block. Isolate subscriber delivery from agent work. |
 | Serve built React assets from Spring Boot | Single browser origin and two Compose services | UI changes require rebuilding the backend image for distribution. |
 | Structural metadata only at upload | No model cost or stored guesses about meaning | Repeated interpretation may increase token usage. Revisit if quality or cost suffers. |
-| Read schema directly from SQLite | New columns are discoverable without cache invalidation | Repeated reads per run. Consider caching only if measurements show a bottleneck. |
+| Read schema per run | A clarification reuses recent structural hints without another discovery call | The model may need to inspect omitted fields or refresh a schema that changed during the pause. |
 | Model-generated SQL | Flexible joins and aggregations across unfamiliar schemas | Requires enforced read-only permissions and resource limits. Valid SQL can still answer the wrong question. |
 | Markdown-only answers | One renderer for prose and tables | Model may miscopy values. Revisit tool-backed tables if mismatches occur. |
 | Evaluation-only LLM judge | Handles varied Markdown with one judge call per answer | Costs credits and can misgrade. Check known examples and retain evidence. |

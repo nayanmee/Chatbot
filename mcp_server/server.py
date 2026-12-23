@@ -15,6 +15,15 @@ server = FastMCP("datasets", host="127.0.0.1", port=int(os.getenv("MCP_PORT", "8
                  stateless_http=True, json_response=True)
 FUNCTIONS = set("count sum avg total min max round coalesce ifnull nullif abs lower upper "
                 "date time datetime strftime julianday unixepoch length substr trim".split())
+QUERY_SECONDS = 5
+MAX_ROWS = 100
+MAX_RESULT_BYTES = 65_536
+SQL_DESCRIPTION = (
+    f"One read-only SQLite SELECT. {QUERY_SECONDS}s timeout, at most {MAX_ROWS} rows and "
+    f"{MAX_RESULT_BYTES} JSON bytes. Functions are limited to {' '.join(sorted(FUNCTIONS))}. "
+    "LIKE and instr are blocked. Use substr for fixed prefixes. "
+    "Use known columns and combine aggregates in one scan. Avoid unnecessary joins and sorts."
+)
 
 
 def authorize(action, first, second, database, source):
@@ -35,7 +44,7 @@ def query(path, operation, arg):
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)
         db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 10_000)
         db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + QUERY_SECONDS
         db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
         if operation == "tables":
             cursor = db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -46,11 +55,11 @@ def query(path, operation, arg):
             cursor = db.execute(arg)
             if cursor.description is None:
                 raise ValueError("Expected a read query")
-        rows = cursor.fetchmany(101)
-        result = dict(columns=[c[0] for c in cursor.description], rows=rows[:100],
-                      truncated=len(rows) > 100)
+        rows = cursor.fetchmany(MAX_ROWS + 1)
+        result = dict(columns=[c[0] for c in cursor.description], rows=rows[:MAX_ROWS],
+                      truncated=len(rows) > MAX_ROWS)
         encoded = json.dumps(result, default=lambda _: "[binary]")
-        if len(encoded) > 65536:
+        if len(encoded) > MAX_RESULT_BYTES:
             raise ValueError("Result too large. Select fewer columns or aggregate.")
         return encoded
 
@@ -66,7 +75,15 @@ async def read(ctx, operation, arg=""):
     path = Path(os.environ["DATASET_ROOT"]).resolve() / (dataset + ".db")
     if path.is_symlink() or not path.is_file():
         raise ValueError("Unknown dataset")
-    return await asyncio.to_thread(query, path, operation, arg)
+    try:
+        return await asyncio.to_thread(query, path, operation, arg)
+    except sqlite3.OperationalError as error:
+        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT:
+            raise
+        raise ValueError(
+            f"Query exceeded {QUERY_SECONDS}s. Simplify the query or ask for a narrower scope. "
+            "Do not repeat the same scan or report a sample as the full result."
+        ) from error
 
 
 @server.tool()
@@ -87,9 +104,8 @@ async def preview_table(table: str, ctx: Context) -> str:
     return await read(ctx, "sql", 'SELECT * FROM "' + table.replace('"', '""') + '" LIMIT 5')
 
 
-@server.tool()
+@server.tool(description=SQL_DESCRIPTION)
 async def execute_readonly_sql(sql: str, ctx: Context) -> str:
-    """Run one read-only SQLite SELECT. Aggregate in SQL. Only 100 rows are returned."""
     return await read(ctx, "sql", sql)
 
 

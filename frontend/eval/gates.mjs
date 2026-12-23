@@ -12,7 +12,7 @@ const java = {
     "invalidUploadsExplainWhatToChange",
   ],
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",
-  R5: "clarificationAndSessionSurviveReconnect",
+  R5: ["clarificationAndSessionSurviveReconnect", "schemaHintsAreBoundedStructuralAndRunLocal"],
   R6: ["compactionKeepsOriginalHistoryAndRecentTurns", "settingsRemainStableAcrossClarification"],
   R7: [
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
@@ -30,7 +30,11 @@ const java = {
   S2: "secretsNeverReachTrace",
 };
 const python = {
-  S1: "test_denied_queries_leave_dataset_unchanged",
+  S1: [
+    "test_denied_queries_leave_dataset_unchanged",
+    "test_sql_tool_advertises_enforced_limits",
+    "test_timeout_reports_how_to_reduce_work",
+  ],
   F3: "test_discovery_and_analysis",
   F1: "test_boundary_and_unanswered",
   F2: "test_baseline_and_batch",

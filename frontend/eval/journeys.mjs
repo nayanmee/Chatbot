@@ -244,12 +244,22 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
       cli.trace.includes("1. Use the human reply") &&
       cli.snap.trace.some((t) => t.name === "ask_user" && t.output === supportReply),
   );
-  await ask(p, "Open question");
+  const open = await ask(p, "Open question");
   await p.getByLabel("Clarification").waitFor();
   c.check("Open question accepts custom text", (await prompt.locator("button").count()) === 0);
   await p.getByLabel("Clarification").fill("Custom answer");
   await p.getByText("Reply", { exact: true }).click();
   await ready(p);
+  const resumed = await lab.done(open.id);
+  const context = lab.requests.at(-1).at(-1);
+  c.check(
+    "SQL restrictions reach the model and schema survives clarification without another discovery call",
+    resumed.run.status === "COMPLETED" &&
+      resumed.trace.filter((t) => t.name === "describe_table").length === 1 &&
+      context.includes("Custom answer") &&
+      context.includes("Table conversations:") &&
+      context.includes("first_human_reply_seconds INTEGER"),
+  );
 }
 async function U3({ p, c, lab, ask, controls, store, ready, open, input, enter, expectHttp, openSaved }) {
   const first = await ask(p, "Initial");
