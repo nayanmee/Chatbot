@@ -21,7 +21,7 @@
 ```
 
 - Two Compose services. Spring serves the built UI. Only Spring publishes a host port.
-- Fresh clone + Docker Compose + SARVAM_API_KEY → one startup command. Seed support once.
+- Fresh clone + Docker Compose → one startup command. Seed support once. Configure one local key in Settings or through `SARVAM_API_KEY`.
 - Startup → mount volumes → migrate state → recover interrupted runs → check MCP readiness → accept requests.
 - Upload a standalone e-commerce SQLite file in the UI. Validate, publish under generated ID and register. Discover unfamiliar tables, fields and types without schema edits.
 - MCP binds the selected dataset server-side. Read-only mount and connection, operation allowlist, single statement, query and output limits.

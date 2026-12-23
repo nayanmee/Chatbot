@@ -22,7 +22,7 @@ public class Application {
 
     @Bean SarvamModel model(Environment env, ObjectProvider<ChatCompletionsClient> providers) {
         var provider = providers.getIfAvailable();
-        return new SarvamModel(provider == null ? env.getRequiredProperty("SARVAM_API_KEY") : null,
+        return new SarvamModel(provider == null ? env.getProperty("SARVAM_API_KEY") : null,
             env.getProperty("MODEL_LIMIT", Integer.class, 2), provider);
     }
 

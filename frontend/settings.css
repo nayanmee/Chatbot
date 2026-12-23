@@ -13,7 +13,7 @@
   background: #03050bd4;
   backdrop-filter: blur(5px);
 }
-.settings form {
+.settings-layout {
   max-height: min(96dvh, 900px);
   display: flex;
   flex-direction: column;
@@ -86,6 +86,83 @@
   width: 16px;
   height: 16px;
 }
+.api-key-settings {
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #2b303c;
+}
+.api-key-title,
+.api-key-remove,
+.api-key-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.api-key-title {
+  clear: both;
+  justify-content: space-between;
+  padding-top: 6px;
+}
+.api-key-title small {
+  font-size: 12px;
+}
+.key-active {
+  color: #82e0c3;
+}
+.api-key-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.api-key-entry input::placeholder {
+  color: #a7b0c1;
+}
+.api-key-settings button {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.api-key-entry .primary {
+  min-height: 38px;
+  justify-content: center;
+  padding-inline: 16px;
+}
+.api-key-entry .primary:disabled {
+  background: #343947;
+  color: #a5afc2;
+  opacity: 1;
+}
+.api-key-settings .key-danger {
+  color: #ff9ba5;
+}
+.api-key-settings fieldset > .key-danger {
+  margin: 4px 0 -5px -10px;
+}
+.api-key-remove {
+  margin-top: 8px;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.api-key-remove p {
+  flex: 1 0 min(100%, 270px);
+}
+.api-key-remove button {
+  background: #ffffff0a;
+}
+.api-key-error,
+.api-key-settings [role="status"]:not(:empty) {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.api-key-error {
+  color: #ff9ba5;
+}
+.api-key-error button {
+  text-decoration: underline;
+}
 .setting {
   clear: both;
   padding: 6px 0;
@@ -94,7 +171,8 @@
   grid-template-columns: 1fr 154px;
   column-gap: 36px;
 }
-.setting label {
+.setting label,
+.api-key-title label {
   color: #f1f3f9;
   font-weight: 560;
   font-size: 14px;
@@ -225,6 +303,7 @@
     font-size: 20px;
   }
   .settings-head p,
+  .api-key-settings p,
   .settings .setting p {
     font-size: 12px;
   }
@@ -235,6 +314,10 @@
   }
   .setting label {
     line-height: 1.3;
+  }
+  .api-key-entry .primary {
+    padding-inline: 10px;
+    font-size: 12px;
   }
   .summary-slider {
     height: 44px;

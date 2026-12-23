@@ -15,7 +15,7 @@ export async function packaging(c) {
 
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fieldnote-checkout-"));
   const project = "fieldnote-test-" + randomUUID();
-  const env = { ...process.env, SARVAM_API_KEY: "unused-offline-test", FIELDNOTE_PORT: "0" };
+  const env = { ...process.env, SARVAM_API_KEY: "", FIELDNOTE_PORT: "0" };
   for (const k of Object.keys(env)) if (k.startsWith("COMPOSE_")) delete env[k];
   const compose = (...args) =>
     exec("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args], {
@@ -54,6 +54,8 @@ export async function packaging(c) {
     const html = await (await get("/")).text();
     const js = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
     c.check("Built client served on loopback", !!js && (await (await get(js)).text()).length > 0);
+    const key = await (await get("/api/settings/api-key")).json();
+    c.check("Clean install starts without credentials", key.configured === false && key.source === "none");
     const schema = await (await get("/api/datasets/support/schema")).json();
     c.check(
       "Discover support columns",

@@ -653,7 +653,12 @@ h1 em {
 .composer > div {
   position: relative;
 }
-.context-control {
+.setup-key {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.context-control,
+.composer .setup-key {
   flex: none;
   margin-left: auto;
 }

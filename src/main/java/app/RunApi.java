@@ -1,5 +1,6 @@
 package app;
 
+import com.google.adk.models.chat.ChatCompletionsClient;
 import java.util.List;
 import java.util.Set;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -16,22 +17,21 @@ final class RunApi implements AutoCloseable {
     private final RunStore store;
     private final ChatAgent agent;
     private final WorkspaceSettings settings;
-    private final ModelCatalog catalog;
-    // Keep only the budget and structural hints while waiting for a reply.
-    // Startup interrupts pending runs, so these have the same lifetime as the workers.
-    private record Execution(WorkspaceSettings.Values limits, ChatTools tools) {}
+    private final ApiKeySettings keys;
+    // Every step and clarification in a run uses the same account and limits.
+    private record Execution(WorkspaceSettings.Values limits, ChatTools tools, ChatCompletionsClient client) {}
     private final ConcurrentMap<UUID,Execution> executions = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings, SarvamModel model) {
+    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings, ApiKeySettings keys) {
         this.store = store;
         this.agent = agent;
         this.settings = settings;
-        this.catalog = model.catalog;
+        this.keys = keys;
     }
 
     @GetMapping("/model")
-    ModelCatalog.Info model() { return catalog.get(); }
+    ModelCatalog.Info model() { return keys.catalog().get(); }
 
     record Save(UUID chatId, String question, UUID runId) {}
 
@@ -48,10 +48,11 @@ final class RunApi implements AutoCloseable {
 
     @PostMapping("/runs")
     ResponseEntity<Run> submit(@RequestBody Request input) {
-        var accepted = store.accept(input);
+        var client = keys.client();
+        var accepted = store.accept(input,client != null);
         var run = accepted.run();
         if (!accepted.fresh()) return ResponseEntity.ok(run);
-        executions.put(run.id(),new Execution(settings.values(),new ChatTools(store.memory,run)));
+        executions.put(run.id(),new Execution(settings.values(),new ChatTools(store.memory,run),client));
         dispatch(run);
         return ResponseEntity.accepted().body(run);
     }
@@ -70,7 +71,7 @@ final class RunApi implements AutoCloseable {
         try {
             if (!store.start(run.id())) return;
             var execution = executions.get(run.id());
-            String answer = agent.answer(run,execution.limits(),execution.tools());
+            String answer = agent.answer(run,execution.limits(),execution.tools(),execution.client());
             if (answer == null) {
                 paused = true;
                 return;

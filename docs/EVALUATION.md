@@ -2,7 +2,10 @@
 
 [Scenario catalog](EVAL-PLAN.md) · [Setup](../README.md#setup)
 
-Use a running Docker engine and Compose for P1. The probe copies tracked files into an empty directory, builds a uniquely named project with a dummy key and checks the UI, MCP isolation and startup data. It mutates only its own test data and removes its volumes after verifying recreation.
+Use a running Docker engine and Compose for P1. The probe copies tracked files into an empty directory, builds a uniquely named project without a key and checks the UI, MCP isolation and startup data. It mutates only its own test data and removes its volumes after verifying recreation.
+
+- S2 exercises key verification with a simulated catalog, restart, stale edits and environment fallback.
+- U5 uses synthetic keys on desktop and mobile to check masking, rejected replacement, reload and removal.
 
 | Command | Coverage |
 |---|---|

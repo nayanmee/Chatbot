@@ -27,11 +27,12 @@ import {
   X,
   PanelLeft,
   Copy,
+  KeyRound,
   Settings as Gear,
   ChevronRight,
 } from "lucide-react";
 import { StrandArt, StrandMark } from "./StrandArt";
-import { Settings } from "./Settings";
+import { Settings, type ApiKeyStatus } from "./Settings";
 import "./style.css";
 import { ExecutionTrace, type Span } from "./ExecutionTrace";
 import { ContextMeter, type PromptUsage } from "./ContextMeter";
@@ -56,6 +57,10 @@ async function api(path: string, data?: object) {
   if (!r.ok && data instanceof FormData) {
     const problem = await r.json().catch(() => null);
     throw Error(problem?.error || "Check the server and try again.");
+  }
+  if (r.status === 428) {
+    void client.invalidateQueries({ queryKey: ["api-key"] });
+    throw Error("Add a Sarvam API key in Settings to ask a question.");
   }
   if (!r.ok)
     throw Error(
@@ -447,8 +452,14 @@ function App() {
     queryFn: () => api("datasets/" + ds + "/schema"),
     enabled: !!dataset,
   });
+  const { data: keyStatus, isError: keyError } = useQuery<ApiKeyStatus>({
+    queryKey: ["api-key"],
+    queryFn: () => api("settings/api-key"),
+    refetchInterval: 15_000,
+  });
   const { data: model } = useQuery<{ id: string; contextLength: number }>({
-    queryKey: ["model"],
+    queryKey: ["model", keyStatus?.revision],
+    enabled: !!keyStatus,
     queryFn: () => api("model"),
     staleTime: 5 * 60_000,
     refetchInterval: 5 * 60_000,
@@ -502,7 +513,13 @@ function App() {
   // Newest chats first, titled with their first prompt or the selected rerun.
   const titles = new Map(runs.map((r) => [r.chatId, r.question]));
   const branches = new Map(bindings.map((b) => [b.chatId, b.branchRunId]));
+  const setupKey = !keyStatus?.configured && (keyStatus || keyError) && (
+    <button className="primary setup-key" onClick={() => showSettings(true)}>
+      <KeyRound /> {keyStatus ? "Add API key" : "Check API key"}
+    </button>
+  );
   const blocked =
+    !keyStatus?.configured ||
     !!savedId ||
     working.has(slot) ||
     fetchingBindings ||
@@ -643,7 +660,8 @@ function App() {
     const action = q ? "rerun:" + q.id : slot;
     if (q) {
       openSaved(q);
-      if (running(q.id) || isLoading || historyError) return;
+      if (running(q.id) || isLoading || historyError || !keyStatus?.configured)
+        return;
     }
     act(action, async () => {
       let id = q?.chatId || chat;
@@ -805,7 +823,11 @@ function App() {
               title={
                 running(q.id) ? "View run in progress" : "Run saved question"
               }
-              disabled={isLoading || historyError}
+              disabled={
+                isLoading ||
+                historyError ||
+                (!keyStatus?.configured && !running(q.id))
+              }
               onClick={() => submit(q)}
             >
               {running(q.id) ? <Activity /> : <Play />}
@@ -938,24 +960,30 @@ function App() {
               <button onClick={() => openChat(chat)}>
                 <ArrowLeft /> Back to chat
               </button>
-              <button
-                className="primary"
-                aria-label="Run again"
-                disabled={
-                  !question || isLoading || historyError || running(savedId)
-                }
-                onClick={() => question && submit(question)}
-              >
-                {running(savedId) ? (
-                  <>
-                    <Activity /> In progress
-                  </>
-                ) : (
-                  <>
-                    <Play /> Run again
-                  </>
-                )}
-              </button>
+              {setupKey || (
+                <button
+                  className="primary"
+                  aria-label="Run again"
+                  disabled={
+                    !keyStatus?.configured ||
+                    !question ||
+                    isLoading ||
+                    historyError ||
+                    running(savedId)
+                  }
+                  onClick={() => question && submit(question)}
+                >
+                  {running(savedId) ? (
+                    <>
+                      <Activity /> In progress
+                    </>
+                  ) : (
+                    <>
+                      <Play /> Run again
+                    </>
+                  )}
+                </button>
+              )}
             </div>
             {question && (
               <>
@@ -1062,9 +1090,13 @@ function App() {
                   }
                 }}
                 placeholder={
-                  blocked
-                    ? "Working on this chat…"
-                    : "Ask a question about your data…"
+                  keyStatus?.configured === false
+                    ? "Add a Sarvam API key to ask a question."
+                    : !keyStatus && keyError
+                      ? "Could not check the API key. Open Settings to retry."
+                      : blocked
+                        ? "Working on this chat…"
+                        : "Ask a question about your data…"
                 }
               />
               <div>
@@ -1072,15 +1104,17 @@ function App() {
                   <i className={dataset && !isError ? "connected" : ""} />
                   <span>{name}</span>
                 </small>
-                <ContextMeter
-                  key={slot}
-                  model={model}
-                  empty={!latest}
-                  pending={!!latest && active(latest)}
-                  tokens={
-                    usage?.runId === latest?.id ? usage?.tokens : undefined
-                  }
-                />
+                {setupKey || (
+                  <ContextMeter
+                    key={slot}
+                    model={model}
+                    empty={!latest}
+                    pending={!!latest && active(latest)}
+                    tokens={
+                      usage?.runId === latest?.id ? usage?.tokens : undefined
+                    }
+                  />
+                )}
                 <button
                   disabled={blocked || !text.trim()}
                   className="send"
@@ -1097,6 +1131,7 @@ function App() {
                   <button
                     key={label}
                     title={text}
+                    disabled={!keyStatus?.configured}
                     onClick={() => {
                       type(text);
                       input.current?.focus();
@@ -1126,6 +1161,7 @@ function App() {
       )}
       {settingsOpen && (
         <Settings
+          onKeyChange={(status) => client.setQueryData(["api-key"], status)}
           onClose={(saved) => {
             showSettings(false);
             if (saved) note("Workspace settings saved");

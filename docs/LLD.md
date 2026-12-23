@@ -24,6 +24,13 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - Saving a completed turn creates a saved question without adding a run. Link the original run as the baseline.
 - A clarification reply targets a pending call in the same run.
 
+## Workspace key
+
+- `GET /api/settings/api-key` → configured, source, environment availability and a random revision. The browser never receives a stored key.
+- `POST` with key + revision → fresh Sarvam `GET /v2/models` → confirm model and window → atomic owner-only file replacement → activate client. Failures leave the prior client and file intact.
+- `DELETE` with `If-Match` revision → remove override and restore environment. Stale changes → 409. Missing key → 428 for new runs. History and duplicate requests remain available.
+- Web and CLI pin the client at submission, including compaction and clarification. Rotating keys preserves the shared model semaphore.
+
 ## Saved history and branching
 
 ```text

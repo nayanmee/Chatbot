@@ -14,35 +14,53 @@ final class ModelCatalog {
     record Info(String id, int contextLength) {}
     // Published window for DeepSeek V4.1 Flash 1214, also used by offline runs.
     private Info current = new Info(SarvamModel.MODEL_ID, 1_048_576);
-    private final HttpRequest request;
+    @FunctionalInterface interface Lookup {
+        HttpResponse<String> get(String key) throws IOException, InterruptedException;
+    }
+    private final String key;
+    private final Lookup lookup;
     private Instant refreshAt = Instant.MIN;
 
-    ModelCatalog(String key) {
-        request = key == null || key.isBlank() ? null :
-            HttpRequest.newBuilder(URI.create(SarvamModel.API + "models"))
-                .timeout(Duration.ofSeconds(3)).header("Authorization","Bearer " + key).GET().build();
+    ModelCatalog(String key, Lookup lookup) {
+        this.key = key;
+        this.lookup = lookup;
     }
 
-    // This optional lookup runs only on the metadata route. Never block a chat
-    // submission on it or expose the provider's error response in a trace.
-    synchronized Info get() {
-        if (request == null || Instant.now().isBefore(refreshAt)) return current;
-        refreshAt = Instant.now().plus(Duration.ofMinutes(5));
+    static HttpResponse<String> request(String key) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(URI.create(SarvamModel.API + "models"))
+            .timeout(Duration.ofSeconds(5)).header("Authorization","Bearer " + key).GET().build();
         try (var client = HttpClient.newHttpClient()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
-                Integer length = contextLength(response.body());
-                if (length != null) {
-                    current = new Info(SarvamModel.MODEL_ID,length);
-                    refreshAt = Instant.now().plus(Duration.ofHours(6));
-                }
-            }
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    synchronized Info get() {
+        if (key != null && !key.isBlank() && !Instant.now().isBefore(refreshAt)) verify();
+        return current;
+    }
+
+    // A new credential must pass a fresh lookup. Only the context meter may
+    // use cached or published metadata when the provider is unavailable.
+    synchronized int verify() {
+        refreshAt = Instant.now().plus(Duration.ofMinutes(5));
+        try {
+            var response = lookup.get(key);
+            int code = response.statusCode();
+            if (code == 401) return 400;
+            if (code == 403) return response.body().contains("invalid_api_key_error") ? 400 : 403;
+            if (code == 402 || code == 429) return code;
+            if (code != 200) return 503;
+            Integer length = contextLength(response.body());
+            if (length == null) return 503;
+            current = new Info(SarvamModel.MODEL_ID,length);
+            refreshAt = Instant.now().plus(Duration.ofHours(6));
+            return 200;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (IOException ignored) {
-            // Keep the last known window on timeout, outage or invalid JSON.
+        } catch (IOException | IllegalArgumentException ignored) {
+            // Do not propagate provider errors, which may contain the submitted key.
         }
-        return current;
+        return 503;
     }
 
     static Integer contextLength(String catalog) throws IOException {

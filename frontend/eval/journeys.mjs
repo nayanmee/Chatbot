@@ -567,6 +567,89 @@ async function updateUpload({ p, c, lab, store, openSaved, apiPost, shot, open }
   );
 }
 
+async function verifyKeySettings({ open, c, expectHttp, menu, ready, input, shot }) {
+  // Isolate the synthetic credential flow from the real provider and the rest of U5.
+  const accepted = "sk_synthetic_browser_accepted_12345678";
+  const rejected = "sk_synthetic_browser_rejected_12345678";
+  let status = { configured: false, source: "none", revision: "initial", hasEnvironment: false };
+  let attempts = 0;
+  const p = await open(undefined, (page) =>
+    page.route("**/api/settings/api-key", async (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        attempts++;
+        const body = request.postDataJSON();
+        c.check("Key verification uses the current revision", body.revision === status.revision);
+        if (body.apiKey !== accepted)
+          return route.fulfill({ status: 400, json: { error: "Invalid API key. Check the key and retry." } });
+        status = { ...status, configured: true, source: "saved", revision: "verified" };
+      } else if (request.method() === "DELETE") {
+        c.check("Removal uses the saved revision", request.headers()["if-match"] === status.revision);
+        status = { ...status, configured: false, source: "none", revision: "removed" };
+      } else if (request.method() !== "GET") return route.fulfill({ status: 405 });
+      return route.fulfill({ json: status });
+    }),
+  );
+  const add = p.getByRole("button", { name: "Add API key", exact: true });
+  const section = p.locator(".api-key-settings");
+  const field = section.locator("#sarvam-api-key");
+  const action = (name) => section.getByRole("button", { name, exact: true });
+  const verify = action("Verify and save");
+  const remove = action("Remove saved key");
+  const close = () => p.getByRole("button", { name: "Close settings" }).click();
+  const blocked = async () =>
+    (await input(p).isDisabled()) && (await p.getByRole("button", { name: "Send question" }).isDisabled());
+  const masked = async () =>
+    (await field.getAttribute("type")) === "password" && (await field.inputValue()) === "" &&
+    /^•+$/.test(await field.getAttribute("placeholder"));
+  const privateKey = () => p.evaluate((values) => {
+    const exposed = JSON.stringify([localStorage, sessionStorage, document.cookie, document.body.innerText]);
+    return values.every((value) => !exposed.includes(value));
+  }, [accepted, rejected]);
+  const reject = async () => {
+    expectHttp(400, /\/settings\/api-key$/);
+    await field.fill(rejected);
+    await verify.click();
+    await section.getByRole("alert").waitFor();
+  };
+
+  await add.waitFor();
+  c.check("Chat is blocked until a key is configured", await blocked());
+  await add.click();
+  await reject();
+  c.check("Invalid key stays masked with an inline error and no saved key",
+    attempts === 1 && (await field.getAttribute("type")) === "password" && !(await remove.count()));
+  await field.fill(accepted);
+  await field.press("Enter");
+  await remove.waitFor();
+  c.check("Enter verifies and saves once, then clears the password field", attempts === 2 && (await masked()));
+  c.check("Key material stays out of browser storage and visible page text", await privateKey());
+  await shot(p, "key-saved");
+  await close();
+  await ready(p);
+  await p.reload();
+  await ready(p);
+  await menu(p);
+  await p.getByRole("button", { name: "Settings", exact: true }).click();
+  await remove.waitFor();
+  c.check("Reload shows a mask without populating the saved value", await masked());
+  await reject();
+  c.check("Rejected replacement leaves the previous key active",
+    attempts === 3 && (await remove.isVisible()) && (await input(p).isEnabled()) && (await privateKey()));
+  await remove.click();
+  await action("Keep key").click();
+  c.check("Cancelling removal keeps the configured key", status.configured && (await remove.isVisible()));
+  await remove.click();
+  await action("Confirm removal").click();
+  await p.locator("textarea:disabled").waitFor();
+  await close();
+  await add.waitFor();
+  c.check("Confirmed removal restores the setup prompt", !status.configured && (await blocked()));
+  await p.reload();
+  await add.waitFor();
+  c.check("Removed key stays unconfigured on reload", await blocked());
+}
+
 async function U5(ctx) {
   const { p, c, lab, upload, shot, ask, expectHttp, menu, ready } = ctx;
   const file = (name, buffer) => ({ name, mimeType: "application/octet-stream", buffer });
@@ -719,6 +802,7 @@ async function U5(ctx) {
   c.check("Stale edits cannot overwrite a newer save", (await lab.api("settings")).values.uploadMb === 96);
   await closeSettings("Cancel");
   await updateUpload(ctx, source, dataset, s);
+  await verifyKeySettings(ctx);
 }
 
 async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {

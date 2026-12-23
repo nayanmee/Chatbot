@@ -16,9 +16,8 @@ import java.util.concurrent.Semaphore;
 final class SarvamModel extends BaseLlm implements AutoCloseable {
     static final String MODEL_ID = "deepseekv4.1-flash-1214";
     static final String API = "https://api.sarvam.ai/v2/";
-    final ModelCatalog catalog;
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final ChatCompletionsClient client;
+    final ChatCompletionsClient defaultClient;
     private final ModelPermits permits;
     private final io.reactivex.rxjava3.core.Scheduler waits =
         Schedulers.from(executor, true);
@@ -31,8 +30,12 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
         super(MODEL_ID);
         if (limit < 1) throw new IllegalArgumentException("Invalid model limit");
         permits = new ModelPermits(limit);
-        catalog = new ModelCatalog(provider == null ? key : null);
-        client = provider != null ? provider : new ChatCompletionsHttpClient(HttpOptions.builder()
+        defaultClient = provider != null ? provider : clientFor(key);
+    }
+
+    ChatCompletionsClient clientFor(String key) {
+        if (key == null || key.isBlank()) return null;
+        return new ChatCompletionsHttpClient(HttpOptions.builder()
             .baseUrl(API)
             .headers(Map.of("Authorization", "Bearer " + key))
             .timeout(60000).build(), executor);
@@ -60,14 +63,10 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
-        return invoke(request, null, null, "MODEL");
+        return invoke(defaultClient,request, null, null, "MODEL");
     }
 
-    BaseLlm traced(Memory memory, java.util.UUID run, String kind) {
-        return traced(memory,run,kind,Integer.MAX_VALUE);
-    }
-
-    BaseLlm traced(Memory memory, java.util.UUID run, String kind, int remaining) {
+    BaseLlm traced(ChatCompletionsClient client, Memory memory, java.util.UUID run, String kind, int remaining) {
         var calls = new AtomicInteger(remaining);
         return new BaseLlm(model()) {
             @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
@@ -89,7 +88,7 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                 // A correction reuses the ADK session. Keep genuine tool calls and results,
                 // but do not send a rejected text payload back as an example to imitate.
                 var contents = request.contents().stream().map(SarvamModel::safeContext).toList();
-                return invoke(request.toBuilder().contents(contents).build(), memory, run, kind);
+                return invoke(client,request.toBuilder().contents(contents).build(), memory, run, kind);
             }
             @Override public BaseLlmConnection connect(LlmRequest request) {
                 return SarvamModel.this.connect(request);
@@ -104,7 +103,8 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
         return content;
     }
 
-    private Flowable<LlmResponse> invoke(LlmRequest request, Memory memory, java.util.UUID run, String kind) {
+    private Flowable<LlmResponse> invoke(ChatCompletionsClient client, LlmRequest request, Memory memory,
+                                        java.util.UUID run, String kind) {
         long waiting = memory == null ? 0 : memory.begin(run, "WAIT", "model permit", "");
         // Eager cleanup releases before downstream agents schedule another call.
         return io.reactivex.rxjava3.core.Single.using(

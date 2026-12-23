@@ -76,6 +76,8 @@ public final class RunQuestion {
 
     private static String send(HttpRequest request) throws Exception {
         var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode()==428)
+            throw new IllegalStateException("Add a Sarvam API key in Strand Settings, then retry.");
         if (response.statusCode() / 100 != 2) throw new IllegalStateException("HTTP " + response.statusCode());
         return response.body();
     }

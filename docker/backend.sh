@@ -1,6 +1,5 @@
 #!/bin/sh
 set -eu
-: "${SARVAM_API_KEY:?Export SARVAM_API_KEY before starting Strand}"
 export MCP_TOKEN="$(cat /run/fieldnote/mcp-token)"
 : "${MCP_TOKEN:?Missing MCP service token}"
 

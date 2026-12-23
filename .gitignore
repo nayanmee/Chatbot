@@ -3,6 +3,8 @@
 !.env.example
 *.db
 *.db-*
+*.sarvam-key
+.sarvam-key-*.tmp
 *.sqlite*
 __pycache__/
 .venv/

@@ -34,7 +34,7 @@ export const catalog = {
   R7: "Saved intent, formatting and independent follow-ups",
   R8: "Hard kill with queued, running and paused work",
   S1: "Read-only SQL and attachment denial",
-  S2: "Synthetic credential redaction",
+  S2: "Credential verification, persistence and redaction",
   S3: "No secret in storage, SSE, browser or CLI",
   S4: "Scope tools to the selected dataset",
   F1: "Inclusive boundary and missing replies",

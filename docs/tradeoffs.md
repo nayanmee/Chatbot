@@ -44,6 +44,7 @@
 | Percentage comparisons | Check the direction and size of a stated gap against the SQL rows | Recognizes common English phrases with one explicit percentage column and distinct labels. Other phrasing can escape detection. |
 | Focused evaluation | Live data checks without paying to grade the rest of the suite | One sample per prompt. Inspect the explanation and keep the full evaluation score separate. |
 | Structured clarification options | Both clients render the same ordered choices and allow custom replies | The model can still supply poor options or put choices in prose with an empty array. Validation can request a correction within the call budget. |
+| One local workspace key | Verify through the model catalog without generating an answer. Start without editing code. | Catalog access cannot guarantee remaining credits. The owner-only plaintext file requires a trusted host. Keep the history volume private. |
 
 ## Lost UUID edge case
 

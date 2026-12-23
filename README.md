@@ -4,13 +4,15 @@ Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streama
 
 ## Start with Docker Compose
 
-Prerequisites · a running Docker engine, Docker Compose v2.20+ and `SARVAM_API_KEY` exported privately in your shell. Run from the repository root.
+Prerequisites · a running Docker engine and Docker Compose v2.20+. Run from the repository root.
 
 ```sh
 docker compose up --build --wait
 ```
 
 Open [Strand](http://127.0.0.1:8080). The first build downloads dependencies. The UI opens with 1,200 synthetic support conversations. Startup uses no model credits.
+
+Choose **Add API key** or **Settings → Sarvam API key**. Paste your key and select **Verify and save**. Strand checks Sarvam’s model catalog before enabling new web and CLI questions. You can also export `SARVAM_API_KEY` privately before startup.
 
 Use the dataset tabs or the dropdown to return to each dataset’s last chat and unsent draft in the current tab. Press **⌘ K** or **Ctrl K** for a new chat. The upload animation respects reduced motion.
 
@@ -27,6 +29,10 @@ Use the dataset tabs or the dropdown to return to each dataset’s last chat and
 Updates replace the entire SQLite file. Keep a backup if you need the previous rows. Chats, saved questions, earlier answers and traces stay available. Finish any active runs for that dataset first, including pending clarifications. The bundled Customer support demo uses the batch command below.
 
 ### Workspace settings
+
+**Model access** · One key per local installation. A verified key takes priority over the environment. A failed check keeps the old key. **Remove saved key** restores the environment key if present. Active runs keep their original key through clarification.
+
+The masked field clears after saving. The backend keeps the key in an owner-only plaintext file next to the history database (`/data/state/runs.db.sarvam-key` in Compose). Keep Strand on loopback. Anyone with access to this workspace can use or replace its key. Share the source code and keep your data volumes private.
 
 Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mobile, open the menu first. **Restore defaults** previews the server defaults until you save.
 
@@ -45,7 +51,7 @@ Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mo
 
 Select **Use available disk space** to remove the fixed file size limit (`UPLOAD_MB=-1` at startup). Uploads need room for a temporary file and the saved database. The browser sends the file length automatically.
 
-Settings persist in the local history database. Compose defaults come from `MODEL_LIMIT`, `MAX_MODEL_CALLS`, `SQL_TIMEOUT_SECONDS`, `UPLOAD_MB`, `MAX_COLUMNS`, `COMPACT_TOKENS` and `RECENT_TURNS`. The interactive limit stays at one active question per chat.
+Limits persist in the local history database. Compose defaults come from `MODEL_LIMIT`, `MAX_MODEL_CALLS`, `SQL_TIMEOUT_SECONDS`, `UPLOAD_MB`, `MAX_COLUMNS`, `COMPACT_TOKENS` and `RECENT_TURNS`. The interactive limit stays at one active question per chat.
 
 ### Reproduce the saved-question demo
 
@@ -113,7 +119,7 @@ After setup, install Chrome and start Docker for the packaging check. Export `SA
 
 - [Results and interpretation](docs/EVALUATION.md) · [Scenario catalog](docs/EVAL-PLAN.md)
 - Exit 1 means a required check failed, needs review or is blocked. Open the report even on failure.
-- The Compose check uses a disposable project, a dummy key and an ephemeral loopback port. It removes only that project's test volumes.
+- The Compose check uses a disposable project without a key and an ephemeral loopback port. It removes only that project's test volumes.
 - Live defaults allow 360 requests total and stop new calls after 450,000 reported tokens. Keep your key out of the repo.
 
 ## Persistent run API
@@ -124,7 +130,7 @@ Run `mvn test` for credit-free HTTP integration tests. The tests use real ADK, a
 mvn -Dtest=RunsTest#fiveDistinctRequestsAcrossBothClients test
 ```
 
-To try the live run service locally, activate the Python environment above. Set SARVAM_API_KEY privately. Run these commands in the same shell:
+To try the live run service locally, activate the Python environment above. Use Settings after startup or export `SARVAM_API_KEY` privately. Run these commands in the same shell.
 
 ```sh
 (cd frontend && npm ci && npm run build)

@@ -109,9 +109,11 @@ final class RunStore {
             .stream().findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
     }
 
+    Accepted accept(Request req) { return accept(req,true); }
+
     // Serialize admission with the final idle check and file swap in Datasets.
     // Only submission holds this monitor. Model and tool execution remain concurrent.
-    synchronized Accepted accept(Request req) {
+    synchronized Accepted accept(Request req, boolean configured) {
         if (req.requestId() == null || req.source() == null)
             throw new ResponseStatusException(BAD_REQUEST);
         var saved = req.savedQuestionId();
@@ -133,17 +135,19 @@ final class RunStore {
                     AND NOT EXISTS(SELECT 1 FROM runs WHERE request=?) ORDER BY rowid DESC LIMIT 1
                     """, key, saved.toString(), key);
             }
-            int inserted = db.update("""
+            // A missing key blocks new work but must leave idempotent retries available.
+            int inserted = configured ? db.update("""
                 INSERT INTO runs(id,request,chat,question,saved,source,status,created)
                 SELECT ?,?,?,?,?,?,'QUEUED',? WHERE NOT EXISTS(SELECT 1 FROM runs WHERE request=?)
                 AND NOT EXISTS(SELECT 1 FROM joined_requests WHERE request=?)
                 ON CONFLICT DO NOTHING
                 """, UUID.randomUUID().toString(), key, q.chatId().toString(),
-                q.text(), saved == null ? null : saved.toString(), req.source().name(), now(), key, key);
+                q.text(), saved == null ? null : saved.toString(), req.source().name(), now(), key, key) : 0;
             Run run = db.query("""
                 SELECT * FROM runs WHERE request=? OR id=(SELECT run FROM joined_requests WHERE request=?)
                 """, RunStore::map, key, key).stream().findFirst().orElseThrow(() ->
-                    new Busy(db.queryForObject("""
+                    !configured ? new ResponseStatusException(PRECONDITION_REQUIRED, "Add a Sarvam API key in Settings")
+                    : new Busy(db.queryForObject("""
                         SELECT id FROM runs WHERE chat=? AND saved IS NULL
                         AND status IN ('QUEUED','RUNNING','WAITING_FOR_USER')
                         """, String.class, q.chatId().toString())));

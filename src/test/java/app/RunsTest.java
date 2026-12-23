@@ -915,7 +915,7 @@ class RunsTest {
         var options = List.of("Yes, use shipping_minutes","No, use packing_minutes + shipping_minutes");
         tool("ask_user",Map.of("question",question,"options",options));
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var answer = pool.submit(() -> agent.answer(run,limits,tools));
+            var answer = pool.submit(() -> agent.answer(run,limits,tools,fake));
             nextCall().complete("ask");
             assertNull(answer.get(6,SECONDS));
         }
