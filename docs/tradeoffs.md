@@ -1,0 +1,42 @@
+# Trade-offs for the design write-up
+
+| Decision | Benefit | Cost |
+|---|---|---|
+| Restore chats from backend history alone | No browser storage or local state reconciliation | A crash before acknowledgement can lose the request UUID. See below. |
+| One active interactive turn per chat | Concurrent tabs cannot overlap conversation turns | A second turn must wait or use another chat. |
+| Independent saved runs | Concurrent requests can share a saved question without changing chat memory | Each run needs isolated context and clarification routing. |
+| Interrupt all unfinished runs on restart | Predictable recovery without automatic replay | Even queued runs need manual retry. A previous model call may already have been billed. |
+| Global startup update | One transaction, no ownership tracking | Unsafe with overlapping instances. A starting instance could mark another instance’s live runs interrupted. |
+| In-process executor | Simple local deployment | A backend crash also stops execution. |
+| Shared model semaphore | Tools can run while other chats call the model | Limit applies to one service instance only. |
+| Active-time budget | Queued runs retain their execution budget | Total elapsed time can exceed 180 s under contention. |
+| Immediate permit release and FIFO scheduling | Waiting chats can use capacity during clarification | Even a quick reply may wait behind other calls. Revisit priority only if latency warrants it. |
+| SSE for browser updates, REST for commands | Live updates without periodic polling | Reconnecting clients need a way to recover missed events. |
+| Collapsed detailed traces | Inspect each call without cluttering the answer | Extra storage and redaction work. Cap payload sizes and mark truncation. |
+| Full state recovery | No replay log or client cursor | Each reconnect transfers the entire run trace. |
+| CLI streams the same SSE feed as the browser | Live progress through one backend contract | CLI must handle disconnects and restore run state. |
+| Native SQLite uploads only | Preserve existing tables and declared types without inference | Users with other formats must convert them before upload. |
+| Separate MCP container | Isolate query tools from application storage | Additional service, network and volume configuration. |
+| Python MCP service | Direct SQLite authorization and query interruption hooks | Two runtimes. Pin SDK versions and test Java–Python interoperability. |
+| MVC + virtual threads | Fits blocking JDBC and supports SSE | SSE writes can block. Isolate subscriber delivery from agent work. |
+| Serve built React assets from Spring Boot | Single browser origin and two Compose services | UI changes require rebuilding the backend image for distribution. |
+| Structural metadata only at upload | No model cost or stored guesses about meaning | Repeated interpretation may increase token usage. Revisit if quality or cost suffers. |
+| Read schema directly from SQLite | New columns are discoverable without cache invalidation | Repeated reads per run. Consider caching only if measurements show a bottleneck. |
+| Model-generated SQL | Flexible joins and aggregations across unfamiliar schemas | Requires enforced read-only permissions and resource limits. Valid SQL can still answer the wrong question. |
+| Markdown-only answers | One renderer for prose and tables | Model may miscopy values. Revisit tool-backed tables if mismatches occur. |
+| Evaluation-only LLM judge | Handles varied Markdown with one judge call per answer | Costs credits and can misgrade. Check known examples and retain evidence. |
+| Single agent with self-review and user clarification | No separate verifier call | The agent can miss ambiguity or repeat a SQL logic mistake. |
+| Google ADK with direct Sarvam adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |
+| Chat-level memory | Independent preferences and meanings per chat | Users repeat preferences in new chats. |
+| Hybrid compaction | Bounds repeated history while retaining older context | Summaries cost a model call and may omit details. Keep preferences and confirmed meanings separately. |
+| Resolve presentation preferences from the originating chat at run start | UI and CLI follow current preferences | Identical data may display differently across runs. Prior answers retain their formatting. |
+| Explicit save_preference tool | Preferences survive history compaction without a separate extraction model | Requires validation and may add a tool round trip. |
+
+
+## Lost UUID edge case
+
+1. Browser sends A, crashes, then reloads before A is visible in history.
+2. A commits and finishes before the user's resubmission B reaches the backend.
+3. B has a new UUID and the chat is idle → a second run can start.
+
+Same-UUID retries still recover A. History restores committed runs. The active-run check prevents overlap only.
