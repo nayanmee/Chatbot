@@ -121,7 +121,11 @@ function checkResult(c, lab, s) {
 async function turn(lab, c, chat, prompt, expected, opts = {}) {
   const r = await lab.submit(chat, prompt);
   let s = await lab.done(r.id);
-  if (lab.fault) throw lab.fault;
+  if (lab.fault) {
+    c.observe(s);
+    if (lab.fault instanceof Blocked) c.steps.at(-1).status = "BLOCKED";
+    throw lab.fault;
+  }
   if (opts.clarify) {
     c.check(
       "Ask about the ambiguous field before calculating",

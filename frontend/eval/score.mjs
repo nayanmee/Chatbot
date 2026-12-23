@@ -55,6 +55,7 @@ export function score(raw, audit) {
   applyReviews(data, audit);
   const cases = data.mode === "focused" ? focusCases : catalog;
   const items = Object.keys(cases)
+    .filter((id) => data.mode !== "focused" || !data.focusId || id === data.focusId)
     .filter((id) => data.mode !== "offline" || !live(id))
     .map((id) => {
       const attempts = variants(id, data.repeats).map(
@@ -114,6 +115,7 @@ export function score(raw, audit) {
   const metrics = {
     id: data.id,
     mode: data.mode,
+    focusId: data.focusId,
     overall,
     critical,
     attempts,

@@ -119,6 +119,13 @@ test("focused evidence stays separate from the full release gate", () => {
   assert.equal(metrics.complete, true);
   assert.equal(metrics.ready, false);
   assert.equal(metrics.graded.total, 0);
+  const single = score({ ...data, focusId: "D5" }).metrics;
+  assert.deepEqual(
+    single.scenarios.map((s) => s.id),
+    ["D5"],
+  );
+  assert.equal(single.attempts.total, 1);
+  assert.equal(single.ready, false);
 });
 
 test("focused transport bounds requests and stops on missing usage, even with high environment limits", () => {

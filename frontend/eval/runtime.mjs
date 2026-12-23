@@ -17,7 +17,9 @@ export const model = process.env.EVAL_MODEL || appModel || "application default"
 export const judgeModel = process.env.EVAL_JUDGE_MODEL || "deepseekv4.1-flash-1214";
 const keyfile = process.env.SARVAM_ENV_FILE;
 const offline = process.argv.includes("--offline") || process.argv.includes("--report");
-export const focused = process.argv.includes("--focused");
+const selection = process.argv.find((arg) => /^--focused(?:=|$)/.test(arg));
+export const focused = !!selection;
+export const focusId = selection?.split("=")[1];
 const key = offline
   ? ""
   : process.env.SARVAM_API_KEY ||
@@ -56,8 +58,8 @@ export const limits = {
 };
 for (const value of Object.values(limits)) assert(Number.isSafeInteger(value) && value > 0);
 if (focused) {
-  limits.calls = Math.min(limits.calls, 12);
-  limits.tokens = Math.min(limits.tokens, 18000);
+  limits.calls = Math.min(limits.calls, focusId ? 6 : 12);
+  limits.tokens = Math.min(limits.tokens, focusId ? 9000 : 18000);
 }
 export async function infer(kind, body) {
   if (!key) throw new Blocked("No live credentials");
@@ -206,6 +208,8 @@ export class Lab {
         "--server.port=" + this.port,
         "--COMPACT_TOKENS=" + compact,
         "--MODEL_LIMIT=2",
+        // Reserve synthesis for each prompt before the shared evaluation cap is hit.
+        ...(focused ? ["--MAX_MODEL_CALLS=6"] : []),
       ],
       this.env,
       this.tmp,

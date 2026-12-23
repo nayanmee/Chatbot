@@ -29,6 +29,7 @@ function previous(dir, d) {
     if (
       m.complete &&
       m.mode === d.mode &&
+      m.focusId === d.focusId &&
       m.seed === d.seed &&
       m.repeats === d.repeats &&
       m.schema === d.schema &&
@@ -200,7 +201,7 @@ function focusedChecks(dir) {
       const passed = r.steps.length && r.steps.every((s) => s.status === "PASS");
       return (
         '<details class="attempt"><summary>' +
-        tag(passed ? "PASS" : "FAIL") +
+        tag(r.status || (passed ? "PASS" : "FAIL")) +
         esc(r.id) +
         " · " +
         esc(r.steps[0]?.label) +
@@ -218,6 +219,7 @@ function focusedChecks(dir) {
     " additional model calls · " +
     esc(record.usage.modelTokens) +
     " tokens. Each retest covers the affected step. The original full-run scores above stay unchanged.</p>" +
+    (record.note ? "<p>" + esc(record.note) + "</p>" : "") +
     rows +
     "</section>"
   );
@@ -231,6 +233,8 @@ export function report(dir) {
   const { overall: o, critical: k, attempts: a, graded: g } = m;
   const u = audit?.usage || d.usage;
   const focused = d.mode === "focused";
+  const flag =
+    d.mode === "offline" ? " --offline" : focused ? " --focused" + (d.focusId ? "=" + d.focusId : "") : "";
   const title = focused
     ? "Focused live checks"
     : d.mode === "offline"
@@ -330,7 +334,7 @@ export function report(dir) {
  <div class="title"><div><h1>${title}</h1><p class="muted">${esc(compare)}</p></div>
  ${m.ready ? tag("PASS") : '<span class="tag ' + (m.complete && d.mode !== "full" ? "REVIEW" : "FAIL") + '">' + badge + "</span>"}</div>
  <div class="grid">${card(focused ? "Prompts passed" : "Scenarios passed", pct(o), count(o) + " across all checks")}${card(focused ? "Selected prompts" : "Required scenarios", count(k), k.total - k.passed + " need attention")}${card("Attempts passed", pct(a), count(a) + " attempts")}${lastCard}</div>
- ${focused ? '<p class="explain">Two prompts only, one attempt each. Local checks verify the boundary result, the recommended rates and recognized comparison phrases. Inspect the explanation in the response. Only a full run can clear release.</p>' : ""}
+ ${focused ? '<p class="explain">One attempt per selected prompt. Local checks cover the requested numbers and recognized comparison phrases. Inspect the explanation in the response. Only a full run can clear release.</p>' : ""}
  ${original ? '<p class="explain"><b>Reviewed baseline</b> · Before rechecks, ' + count(original.overall) + " scenarios passed and the judge accepted " + count(original.graded) + ' answers. <a href="#method">See review details</a></p>' : ""}
  <p class="explain">${o.passed} passed · ${o.failed} failed · ${o.review} to review · ${o.blocked} blocked. A scenario passes only when every required attempt passes. The suite pass rate measures these tests only.</p>
  ${d.errors?.length ? "<pre>" + esc(d.errors.join("\n")) + "</pre>" : ""}
@@ -345,12 +349,12 @@ export function report(dir) {
  <input type="search" aria-label="Search scenarios" placeholder="Find a test or trace" id="search"></div>
  <p class="explain" id="count" aria-live="polite"></p>${cases}
  <section id="method" class="section method"><h2>Run details</h2>
- <p><b>Coverage</b> · ${esc(d.mode)} · seed ${d.seed} · ${focused ? "D1 boundary and D5 recommendation only" : "desktop 1280 × 850 · mobile 390 × 844"}. Each attempt uses isolated synthetic data or a fresh chat.</p>
+ <p><b>Coverage</b> · ${esc(d.mode)} · seed ${d.seed} · ${focused ? esc(items.map((s) => s.id).join(" and ")) : "desktop 1280 × 850 · mobile 390 × 844"}. Each attempt uses isolated synthetic data or a fresh chat.</p>
  ${focused ? "<p>Live inference through HTTP, Java, ADK, SQLite and Python MCP. No browser or paid judge. Stop before the next request at " + nf(d.limits.tokens) + " reported tokens.</p>" : "<p>Browser controls use scripted model replies with the real Java service, ADK, SQLite and Python MCP. D3 and U7 exercise real inference in Chrome. Offline runs omit live scenarios.</p>"}
  <p><b>Live model</b> · ${esc(d.model)} · ${u.model} calls · ${nf(u.modelTokens)} reported tokens. <b>Judge</b> · ${esc(d.judgeModel)} · ${u.judge} calls · ${nf(u.judgeTokens)} reported tokens.</p>
  <p>Live run time from submission to observed completion, including tool and clarification waits · median ${time(m.medianMs)} · p95 ${time(m.p95Ms)} · ${m.observed} run records. ${u.missing} responses without token counts.</p>
  <p>Judge acceptance includes answers sent for grading, with malformed grades counted as unconfirmed. Calibration controls are excluded. Runs that stopped before grading affect the scenario and attempt rates. Model and judge may share biases. Deterministic checks can still fail an accepted answer.</p>
- <p>Run <code>./evaluate.sh${d.mode === "offline" ? " --offline" : focused ? " --focused" : ""}</code> with the same seed, trial count (${d.repeats}) and model configuration. Compare with the previous complete run of the same mode, suite version, seed, trial count and judge. Checks stop within a journey when a prerequisite fails.</p>
+ <p>Run <code>./evaluate.sh${esc(flag)}</code> with the same seed, trial count (${d.repeats}) and model configuration. Compare with the previous complete run of the same mode, suite version, seed, trial count and judge. Checks stop within a journey when a prerequisite fails.</p>
  ${audit ? "<p><b>Evidence review</b> · " + esc(audit.note) + "</p>" : ""}
  <p>App <code>${esc(d.appHash)}</code> · UI <code>${esc(d.uiHash)}</code> · run <code>${esc(d.id)}</code></p></section>
  <footer>Local evaluation · screenshots embedded · answers and traces truncated where appropriate</footer>

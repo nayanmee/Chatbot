@@ -3,15 +3,32 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { Suite, seed, repeats, focusCases } from "./suite.mjs";
-import { Lab, fixtures, exec, clean, canPay, usage, model, judgeModel, focused } from "./runtime.mjs";
+import {
+  Lab,
+  fixtures,
+  exec,
+  clean,
+  canPay,
+  usage,
+  model,
+  judgeModel,
+  focused,
+  focusId,
+} from "./runtime.mjs";
 import { liveCases, runData } from "./live.mjs";
 
 const args = process.argv.slice(2);
 if (
   (focused && args.includes("--offline")) ||
-  args.some((x) => !["--offline", "--focused", "--report"].includes(x) && !/^--resume=[0-9TZ-]+$/.test(x))
+  args.filter((x) => x.startsWith("--focused")).length > 1 ||
+  args.some(
+    (x) =>
+      !["--offline", "--focused", "--report"].includes(x) &&
+      !Object.keys(focusCases).some((id) => x === "--focused=" + id) &&
+      !/^--resume=[0-9TZ-]+$/.test(x),
+  )
 )
-  throw Error("Usage: ./evaluate.sh [--offline | --focused] [--resume=RUN_ID] [--report]");
+  throw Error("Usage: ./evaluate.sh [--offline | --focused[=D1|D5]] [--resume=RUN_ID] [--report]");
 const offline = args.includes("--offline");
 const resume = args.find((x) => x.startsWith("--resume="))?.split("=")[1];
 const stamp = new Date().toISOString();
@@ -51,6 +68,7 @@ const meta = {
   revision: exec("git", ["rev-parse", "--short", "HEAD"]),
   appHash: digest.digest("hex").slice(0, 12),
   mode: offline ? "offline" : focused ? "focused" : "full",
+  focusId,
   schema: 1,
 };
 const suite = new Suite(dir, meta);
@@ -61,6 +79,7 @@ if (resume) {
   for (const [k, v] of Object.entries({
     appHash: meta.appHash,
     mode: meta.mode,
+    focusId,
     model,
     judgeModel,
     repeats,
@@ -114,7 +133,7 @@ try {
     else if (built)
       await stage("Focused", () =>
         withLab("agent", true, async (lab) => {
-          for (const id of Object.keys(focusCases)) {
+          for (const id of focusId ? [focusId] : Object.keys(focusCases)) {
             await suite.run(id, "live 1", (c) => runData(lab, c, id, true));
             if (lab.fault) break;
           }
