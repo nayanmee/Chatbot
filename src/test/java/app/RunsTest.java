@@ -240,10 +240,11 @@ class RunsTest {
             assertTrue(first.contains("MODEL"));
             assertTrue(first.contains("RUNNING"));
         }
-        tool("ask_user",Map.of("question","Human or bot?"));
+        tool("ask_user",Map.of("question","Human or bot?","options",List.of("Human only","Bot only")));
         initial.complete("ask");
         await(id,"WAITING_FOR_USER");
         var snap = get("/"+id+"/snapshot");
+        assertEquals("Bot only",snap.at("/pending/options/1").asText());
         var call = snap.at("/pending/callId").asText();
         assertEquals("Human or bot?",snap.at("/pending/question").asText());
         post(runs, new RunStore.Request(UUID.randomUUID(),chat,"busy",null,RunStore.Source.WEB),409);
@@ -278,6 +279,14 @@ class RunsTest {
         assertEquals(2,history.path("turns").size());
     }
 
+    @Test void malformedOptionsDoNotBecomePendingPrompts() {
+        for (Object invalid : List.of("A, B", List.of("A","a"), List.of("A",12), List.of(" ")))
+            assertNull(Memory.Prompt.parse("id",Map.of("question","Which?", "options",invalid)));
+        assertNull(Memory.Prompt.parse("id",Map.of("question","Which?")));
+        assertNull(Memory.Prompt.parse("id",Map.of("question"," ", "options",List.of())));
+        assertEquals(List.of(),Memory.Prompt.parse("id",Map.of("question","When?","options",List.of())).options());
+    }
+
     @Test void secretsNeverReachTrace() {
         assertFalse(Memory.clean("Authorization: Bearer exampleToken").contains("exampleToken"));
         assertFalse(Memory.clean("payload sk_synthetic_credential").contains("synthetic"));
@@ -309,7 +318,7 @@ class RunsTest {
         boot(1);
         var chat = UUID.randomUUID();
         var id = turn(chat,"Average time?");
-        tool("ask_user",Map.of("question","Which field?"));
+        tool("ask_user",Map.of("question","Which field?","options",List.of()));
         nextCall().complete("ask");
         await(id,"WAITING_FOR_USER");
         String call = get("/"+id+"/snapshot").at("/pending/callId").asText();
@@ -395,7 +404,7 @@ class RunsTest {
         boot(1);
         var chat = UUID.randomUUID();
         var id = turn(chat,"How many events?");
-        tool("ask_user",Map.of("question","Which type?"));
+        tool("ask_user",Map.of("question","Which type?","options",List.of()));
         nextCall().complete("ask");
         await(id,"WAITING_FOR_USER");
         var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
@@ -445,14 +454,13 @@ class RunsTest {
             var run = store.accept(new RunStore.Request(UUID.randomUUID(),UUID.randomUUID(),question,
                 null,RunStore.Source.WEB)).run();
             var tools = new ChatTools(store.memory,run);
-            assertFalse(tools.rejectSum("unknown",prompt));
+            assertFalse(tools.rejectSum(prompt));
             tools.observeSchema(schema);
-            assertFalse(tools.rejectSum("meaning","Which field, phone_seconds or email_seconds?"));
-            assertFalse(tools.rejectSum("other","other_seconds + phone_seconds?"));
+            assertFalse(tools.rejectSum("Which field, phone_seconds or email_seconds?"));
+            assertFalse(tools.rejectSum("other_seconds + phone_seconds?"));
             boolean specific = question.equals("Average phone delay?") || question.equals("Average wait for phone customers?");
-            assertEquals(specific,tools.rejectSum("first",prompt),question);
-            assertEquals(specific,tools.wasRejected("first"));
-            assertFalse(tools.rejectSum("second",prompt));
+            assertEquals(specific,tools.rejectSum(prompt),question);
+            assertFalse(tools.rejectSum(prompt));
         }
     }
 

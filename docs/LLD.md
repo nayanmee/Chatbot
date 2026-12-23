@@ -31,6 +31,17 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - Durable trace rows record waits, model requests, compaction and tool calls. SSE reads a consistent snapshot every 150 ms per connected viewer and sends only changes, plus heartbeat comments.
 - One application database per instance. Restart interrupts unfinished runs and open trace rows. No automatic provider replay.
 
+### Clarification contract
+
+```json
+{"question":"Which response should I use?","options":["First human reply","First bot reply"]}
+```
+
+- Both fields required. Question up to 2,000 characters. Up to 12 distinct, nonblank single-line options of at most 500 characters each. Use `[]` for open questions.
+- Invalid arguments → tool feedback within the remaining call budget. A valid call stores the prompt and ordered options atomically. SSE and snapshots include the call ID.
+- Web → select, optionally edit, then reply. CLI → enter a listed number or custom text. The submitted text becomes the clarification in memory.
+- Existing question-only rows load with empty options. The renderer never infers choices from punctuation.
+
 ## Context and answer checks
 
 - **Dataset navigation** · Show only server-confirmed chat bindings. Track the selected chat per dataset. Late acknowledgements clear only their own submitted draft. Unsent drafts remain in the tab until reload.

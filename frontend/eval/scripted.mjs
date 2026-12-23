@@ -8,16 +8,15 @@ import { recommendation, runData, sla } from "./live.mjs";
 
 export const marker = "sk_synthetic_local_12345";
 export const question = "Count support conversations";
-export const clarification = `Which response should I use?
-These measures can give different results:
-1. First human reply
-2. First bot reply
-3. First reply of either type
-4. Average human response time
-5. Slowest human response time
-6. Share answered within five minutes
-
-Which definition do you want?`;
+export const clarification = "Which response should I use?";
+export const choices = [
+  "Use the human reply",
+  "Use the bot reply",
+  "First reply of either type",
+  "Average human response time",
+  "Slowest human response time",
+  "Share answered within five minutes",
+];
 export const wide = "A".repeat(190);
 const tool = (name, args) => ({
   content: null,
@@ -65,7 +64,10 @@ export function script(lab) {
       const calls = body.messages.flatMap((msg) => msg.tool_calls || []).map((t) => t.function.name);
       if (!calls.includes("ask_user"))
         return result(
-          tool("ask_user", { question: "Use human_seconds alone or bot_seconds + human_seconds?" }),
+          tool("ask_user", {
+            question: "Which measurement?",
+            options: ["human_seconds", "bot_seconds + human_seconds"],
+          }),
         );
       if (!calls.includes("execute_readonly_sql"))
         return result(
@@ -106,10 +108,14 @@ export function script(lab) {
         );
       return text("Together they account for 105 of the 150 total misses (70%).");
     }
-    if (q === "Clarify inline" && !m.includes("Choose (a)"))
-      return result(tool("ask_user", { question: "Which criterion should I use? (a) Most runs scored as a batter, (b) Most wickets taken as a bowler, (c) Most match awards, or (d) a combined batting and bowling impact score?" }));
-    if (q === "Clarify" && !m.includes("Use the human reply"))
-      return result(tool("ask_user", { question: clarification }));
+    if (q === "Open question" && !m.includes("Custom answer"))
+      return result(tool("ask_user", { question: "What time range?", options: [] }));
+    if (q === "Clarify" && !m.includes("Use the human reply")) {
+      const schema = body.tools.find((t) => t.function.name === "ask_user").function.parameters;
+      if (!schema.required?.includes("options") || schema.properties.options.items?.type !== "string")
+        throw Error("Missing required string array on provider tool");
+      return result(tool("ask_user", { question: clarification, options: choices }));
+    }
     if (!done) {
       if (q === "Tool error") return result(sql("SELECT * FROM nonexistent_table"));
       if (q === "Protect credentials") return result(sql("SELECT '" + marker + "' AS sample"));

@@ -66,6 +66,7 @@ final class ChatAgent {
     String answer(Run run) {
         var turns = history(run);
         var spans = new ConcurrentHashMap<String,Long>();
+        var prompts = new ConcurrentHashMap<String,Memory.Prompt>();
         var local = new ChatTools(memory,run);
         var checks = new AnswerChecks();
         var tools = new ArrayList<Object>();
@@ -86,6 +87,8 @@ final class ChatAgent {
                 Parallel measures for different actors are alternatives. When one matches the named actor,
                 use that field directly. Never propose adding another actor's delay without evidence of stages.
                 If meaning remains ambiguous, call ask_user alone after discovery, before any calculation.
+                Send one concise question and an options array of complete, unnumbered answers.
+                Never embed choices in the question. Use an empty array for an open-ended question.
                 "Within" includes the upper bound unless excluded.
                 Use COUNT(*) for total rows and COUNT(column) for non-null observations. Label them correctly.
                 Compute every reported total, difference and percentage in SQL, including supporting claims.
@@ -105,9 +108,15 @@ final class ChatAgent {
             .beforeToolCallbackSync((inv,tool,args,ctx) -> {
                 String id = ctx.functionCallId().orElseThrow();
                 spans.put(id,memory.begin(run.id(),"TOOL",tool.name(),args.toString()));
-                if (tool.name().equals("ask_user") && local.rejectSum(id, String.valueOf(args.get("question")))) {
-                    String feedback = "Question not sent. Only one of these parallel fields matches the requested "
-                        + "qualifier. Use it directly unless there is evidence of a different ambiguity.";
+                if (tool.name().equals("ask_user")) {
+                    var prompt = Memory.Prompt.parse(id,args);
+                    if (prompt != null && !local.rejectSum(prompt.question()+" "+prompt.options())) {
+                        prompts.put(id,prompt);
+                        return Optional.empty();
+                    }
+                    String feedback = prompt == null
+                        ? "Retry ask_user with one nonempty question (max 2000 characters) and options: [] or up to 12 distinct single-line strings (max 500 characters each)."
+                        : "Question not sent. Only one of these parallel fields matches the requested qualifier. Use it directly unless there is evidence of a different ambiguity.";
                     memory.end(spans.remove(id),"SKIPPED",feedback);
                     return Optional.of(Map.of("status","not_asked","message",feedback));
                 }
@@ -151,12 +160,10 @@ final class ChatAgent {
                 for (var event : events) {
                     for (var call : event.functionCalls()) {
                         if (call.name().orElse("").equals("ask_user")) {
-                            String question = (String) call.args().orElseThrow().get("question");
-                            if (question==null || question.isBlank()) throw new IllegalStateException();
                             String id = call.id().orElseThrow();
-                            if (local.wasRejected(id)) continue;
-                            long span = spans.computeIfAbsent(id, k -> memory.begin(run.id(),"TOOL","ask_user",question));
-                            memory.pause(run.id(),new Memory.Prompt(id,question),span);
+                            var prompt = prompts.get(id);
+                            if (prompt == null) continue;
+                            memory.pause(run.id(),prompt,spans.get(id));
                             return null;
                         }
                     }

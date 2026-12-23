@@ -79,26 +79,10 @@ type Span = {
 type Snapshot = {
   run: Run;
   trace: Span[];
-  pending?: { callId: string; question: string };
+  pending?: { callId: string; question: string; options?: string[] };
 };
 const active = (r: Run) =>
   ["RUNNING", "WAITING_FOR_USER", "QUEUED"].includes(r.status);
-
-// Markdown treats "(a) ... (b) ..." as prose. Only split a clear sequence
-// after a question or list introduction. Leave existing Markdown untouched.
-function inlineChoices(prompt: string) {
-  if (/[\r\n\x60]/.test(prompt)) return;
-  const parts = prompt.split(/\s+(?=\([a-z]\)\s)/i);
-  const intro = parts.shift()!;
-  if (parts.length < 2 || !/[?:]$/.test(intro)) return;
-  if (!parts.every((part, i) => part.toLowerCase().startsWith("(" + String.fromCharCode(97 + i) + ") ")))
-    return;
-  const items = parts.map((part, i) => {
-    const text = i === parts.length - 1 ? part : part.replace(/[,;]?(?:\s+or)?$/i, "");
-    return "- **" + text.slice(0, 3) + "**" + text.slice(3);
-  });
-  return intro + "\n\n" + items.join("\n");
-}
 
 function Result({
   item,
@@ -114,7 +98,7 @@ function Result({
     [reply, type] = useState("");
   const r = snap?.run ?? item;
   const message = r.answer || (!r.error && snap?.pending?.question);
-  const choices = !r.answer && message && inlineChoices(message);
+  const choices = snap?.pending?.options ?? [];
   useEffect(() => {
     let alive = true;
     if (!active(item)) {
@@ -166,14 +150,25 @@ function Result({
         {r.status.toLowerCase().replaceAll("_", " ")}
       </small>
       {message ? (
-        <div className={r.answer ? "answer" : choices ? "clarification choices" : "clarification"}>
+        <div className={r.answer ? "answer" : "clarification"}>
           <Markdown
             remarkPlugins={[gfm]}
             skipHtml
             components={{ img: () => null }}
           >
-            {choices || message}
+            {message}
           </Markdown>
+          {choices.length > 0 && (
+            <ul className="choices">
+              {choices.map((choice) => (
+                <li key={choice}>
+                  <button type="button" aria-pressed={reply === choice} onClick={() => type(choice)}>
+                    {choice}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : (
         r.error || "Thinking…"
@@ -185,7 +180,7 @@ function Result({
             required
             value={reply}
             onChange={(e) => type(e.target.value)}
-            placeholder="Your clarification"
+            placeholder={choices.length ? "Choose above or type your own answer" : "Your clarification"}
           />
           <button className="primary">Reply</button>
         </form>

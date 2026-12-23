@@ -285,19 +285,21 @@ article {
 .clarification li + li {
   margin-top: 0.35em;
 }
-.clarification.choices ul {
+.clarification ul.choices {
   list-style: none;
-  padding-inline-start: 0;
+  padding: 0;
 }
-.clarification.choices li {
-  padding-inline-start: 2em;
-  text-indent: -2em;
+.choices button {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border: 1px solid #c8d9cd;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
 }
-.clarification.choices strong:first-child {
-  display: inline-block;
-  width: 1.75em;
-  text-indent: 0;
-  color: #14674e;
+.choices button:hover, .choices button[aria-pressed="true"] {
+  background: #e4efdf;
+  border-color: #14674e;
 }
 .clarification > :last-child {
   margin-bottom: 0;

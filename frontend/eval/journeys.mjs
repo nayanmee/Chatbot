@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { fixtures, until } from "./runtime.mjs";
 import { seed } from "./suite.mjs";
-import { question, clarification, marker, wide, replayDataErrors } from "./scripted.mjs";
+import { question, clarification, choices, marker, wide, replayDataErrors } from "./scripted.mjs";
 const notice = (p) => p.locator(".notice");
 const active = (p) => p.locator("article").last();
 const answered = (p) => active(p).locator(".answer").waitFor();
@@ -106,26 +106,31 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   const pending = await lab.done(r.id);
   await p.getByLabel("Clarification").waitFor();
   const prompt = active(p).locator(".clarification");
-  const options = clarification.split("\n").slice(2, 8).map((line) => line.slice(3));
   const structured = async () =>
-    JSON.stringify(await prompt.locator("ol > li").allTextContents()) === JSON.stringify(options) &&
-    (await prompt.locator("p").last().innerText()) === "Which definition do you want?" &&
+    JSON.stringify(await prompt.locator(".choices button").allTextContents()) === JSON.stringify(choices) &&
+    (await prompt.locator("p").last().innerText()) === clarification &&
     (await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth)) &&
-    (await p.locator(".reply").evaluate((el) =>
-      el.getBoundingClientRect().bottom <= document.querySelector(".composer").getBoundingClientRect().top,
-    ));
-  c.check("Six ordered choices and a separate follow-up question", await structured());
+    (await p
+      .locator(".reply")
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          document.querySelector(".composer").getBoundingClientRect().top,
+      ));
+  c.check("Six structured choices in order", await structured());
   await p.reload();
   await p.getByLabel("Clarification").waitFor();
   c.check(
     "Pending question restored",
-    pending.pending?.question === clarification &&
-      (await structured()) &&
-      (await input(p).isDisabled()),
+    pending.pending?.question === clarification && (await structured()) && (await input(p).isDisabled()),
   );
   await shot(p, "clarify");
   const release = controls.gate("Clarify");
-  await p.getByLabel("Clarification").fill(supportReply);
+  await prompt.locator(".choices button").first().click();
+  c.check(
+    "Choice fills the editable reply",
+    (await p.getByLabel("Clarification").inputValue()) === supportReply,
+  );
   await p.getByText("Reply", { exact: true }).click();
   await until(async () => !(await lab.snap(r.id)).pending);
   const duplicate = await fetch(lab.url + "/api/runs/" + r.id + "/reply", {
@@ -149,15 +154,18 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   );
   c.check("All steps visible once", (await a.locator(".step").count()) === s.trace.length);
   await ready(p);
-  const inline = await ask(p, "Clarify inline");
+  const saved = await lab.save(await lab.chat(), "Clarify");
+  const cli = await lab.cli(saved.id, undefined, "1\n");
+  c.check(
+    "CLI shows choices and resolves a number to the selected answer",
+    cli.code === 0 &&
+      cli.trace.includes("1. Use the human reply") &&
+      cli.snap.trace.some((t) => t.name === "ask_user" && t.output === supportReply),
+  );
+  await ask(p, "Open question");
   await p.getByLabel("Clarification").waitFor();
-  const labels = active(p).locator(".clarification ul > li");
-  c.check("Inline options keep their original labels",
-    (await labels.locator("strong").allTextContents()).join("") === "(a)(b)(c)(d)" &&
-    (await labels.nth(2).innerText()).endsWith("match awards") &&
-    (await lab.snap(inline.id)).pending.question.includes("awards, or (d)"));
-  await shot(p, "inline-choices");
-  await p.getByLabel("Clarification").fill("Choose (a)");
+  c.check("Open question accepts custom text", (await prompt.locator("button").count()) === 0);
+  await p.getByLabel("Clarification").fill("Custom answer");
   await p.getByText("Reply", { exact: true }).click();
   await ready(p);
 }

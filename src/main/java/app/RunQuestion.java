@@ -44,8 +44,17 @@ public final class RunQuestion {
                         String call = prompt.path("callId").asText();
                         if (!seen.add("prompt:"+call)) continue;
                         System.err.println(prompt.path("question").asText());
+                        var options = prompt.path("options");
+                        for (int i=0; i<options.size(); i++)
+                            System.err.println("  "+(i+1)+". "+options.get(i).asText());
+                        if (options.size()>0) System.err.println("Enter an option number or your own answer.");
                         String answer = input.readLine();
                         if (answer == null) return;
+                        for (int i=0; i<options.size(); i++)
+                            if (answer.strip().equals(String.valueOf(i+1))) {
+                                answer = options.get(i).asText();
+                                break;
+                            }
                         send(HttpRequest.newBuilder(URI.create(endpoint+"/"+id+"/reply"))
                             .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(
                                 JSON.writeValueAsString(Map.of("callId",call,"answer",answer)))).build());

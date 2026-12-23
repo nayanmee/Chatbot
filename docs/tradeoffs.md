@@ -35,6 +35,7 @@
 | Count-ratio check | A draft can recheck counts against current SQL before display | Additional latency within the original call cap. Numeric presence cannot prove the correct grouping or catch every error. |
 | Percentage comparisons | Check the direction and size of a stated gap against the SQL rows | Recognizes common English phrases with one explicit percentage column and distinct labels. Other phrasing can escape detection. |
 | Focused evaluation | Live data checks without paying to grade the rest of the suite | One sample per prompt. Inspect the explanation and keep the full evaluation score separate. |
+| Structured clarification options | Both clients render the same ordered choices and allow custom replies | The model can still supply poor options or put choices in prose with an empty array. Validation can request a correction within the call budget. |
 
 ## Lost UUID edge case
 

@@ -11,7 +11,20 @@ import static org.springframework.http.HttpStatus.*;
 final class Memory {
     record Trace(long seq, String kind, String name, String status, String input,
                  String output, long started, Long ended) {}
-    record Prompt(String callId, String question) {}
+    record Prompt(String callId, String question, List<String> options) {
+        static Prompt parse(String id, Map<String,Object> args) {
+            if (!(args.get("question") instanceof String q) || q.isBlank() || q.length()>2000 ||
+                !(args.get("options") instanceof List<?> raw) || raw.size()>12) return null;
+            var choices = new ArrayList<String>();
+            for (var item : raw) {
+                if (!(item instanceof String s) || s.isBlank() || s.length()>500 || s.lines().count()!=1) return null;
+                String label = clean(s.strip());
+                if (choices.stream().anyMatch(label::equalsIgnoreCase)) return null;
+                choices.add(label);
+            }
+            return new Prompt(id,clean(q.strip()),List.copyOf(choices));
+        }
+    }
     record Snapshot(Run run, List<Trace> trace, Prompt pending) {}
     record Chat(UUID id, Map<String,String> preferences, List<Run> turns, String summary) {}
     record Turn(long seq, String question, String answer) {}
@@ -30,6 +43,10 @@ final class Memory {
         db.execute("""
             CREATE TABLE IF NOT EXISTS clarifications(
               run TEXT, call TEXT, prompt TEXT, reply TEXT, span INTEGER, PRIMARY KEY(run,call))
+            """);
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS clarification_options(
+              run TEXT, call TEXT, position INTEGER, label TEXT, PRIMARY KEY(run,call,position))
             """);
         db.execute("""
             CREATE TABLE IF NOT EXISTS preferences(
@@ -86,14 +103,28 @@ final class Memory {
             int changed = db.update("UPDATE runs SET status='WAITING_FOR_USER' WHERE id=? AND status='RUNNING'",run.toString());
             if (changed != 1) throw new IllegalStateException();
             db.update("INSERT INTO clarifications(run,call,prompt,span) VALUES(?,?,?,?)",
-                run.toString(),prompt.callId(),clean(prompt.question()),span);
+                run.toString(),prompt.callId(),prompt.question(),span);
+            for (int i=0; i<prompt.options().size(); i++)
+                db.update("INSERT INTO clarification_options(run,call,position,label) VALUES(?,?,?,?)",
+                    run.toString(),prompt.callId(),i,prompt.options().get(i));
             db.update("UPDATE trace SET status='WAITING_FOR_USER' WHERE seq=?",span);
         });
     }
 
     Prompt pending(UUID run) {
-        return db.query("SELECT call,prompt FROM clarifications WHERE run=? AND reply IS NULL",
-            (r,i) -> new Prompt(r.getString(1),r.getString(2)),run.toString()).stream().findFirst().orElse(null);
+        return db.query("""
+            SELECT c.call,c.prompt,o.label FROM clarifications c
+            LEFT JOIN clarification_options o ON o.run=c.run AND o.call=c.call
+            WHERE c.run=? AND c.reply IS NULL ORDER BY o.position
+            """, r -> {
+                if (!r.next()) return null;
+                String id = r.getString(1), question = r.getString(2);
+                var options = new ArrayList<String>();
+                do {
+                    if (r.getString(3)!=null) options.add(r.getString(3));
+                } while (r.next());
+                return new Prompt(id,question,options);
+            },run.toString());
     }
 
     void reply(UUID run, String call, String text) {
