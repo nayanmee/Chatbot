@@ -33,11 +33,11 @@ final class ChatAgent {
             .map(p -> p.text().orElse("")).collect(java.util.stream.Collectors.joining());
     }
 
-    private List<Memory.Turn> history(Run run) {
+    private List<Memory.Turn> history(Run run, WorkspaceSettings.Values limits) {
         if (run.savedQuestionId()!=null) return List.of();
         var turns = memory.recent(run.chatId());
-        int keep = 2;
-        int threshold = env.getProperty("COMPACT_TOKENS",Integer.class,8000);
+        int keep = limits.recentTurns();
+        int threshold = limits.compactTokens();
         // Approximate only. Keep the most recent complete turns verbatim.
         if (turns.size() <= keep || turns.toString().length() < 4L * threshold) return turns;
         var prefix = turns.subList(0, turns.size()-keep);
@@ -53,18 +53,18 @@ final class ChatAgent {
         return turns.subList(prefix.size(),turns.size());
     }
 
-    private int remainingCalls(Run run) {
+    private int remainingCalls(Run run, WorkspaceSettings.Values limits) {
         long used = memory.trace(run.id()).stream()
             .filter(t -> Set.of("MODEL","COMPACTION").contains(t.kind())).count();
-        return env.getProperty("MAX_MODEL_CALLS", Integer.class, 10) - Math.toIntExact(used);
+        return limits.maxModelCalls() - Math.toIntExact(used);
     }
 
     static final class UnverifiedAnswer extends RuntimeException {
         UnverifiedAnswer(String message) { super(message); }
     }
 
-    String answer(Run run) {
-        var turns = history(run);
+    String answer(Run run, WorkspaceSettings.Values limits) {
+        var turns = history(run,limits);
         var spans = new ConcurrentHashMap<String,Long>();
         var prompts = new ConcurrentHashMap<String,Memory.Prompt>();
         var local = new ChatTools(memory,run);
@@ -78,7 +78,7 @@ final class ChatAgent {
                 .headers(Map.of("X-Dataset-ID",memory.dataset(run.chatId()),"X-Service-Token",env.getRequiredProperty("MCP_TOKEN"))).build();
             tools.add(new McpToolset(params));
         }
-        int remaining = remainingCalls(run);
+        int remaining = remainingCalls(run,limits);
         if (remaining <= 0) throw new IllegalStateException("Call budget exhausted");
         var agent = LlmAgent.builder().name("data_chat").model(model.traced(memory,run.id(),"MODEL",remaining))
             .instruction("""
@@ -174,7 +174,7 @@ final class ChatAgent {
                 issue = checks.issue(answer);
                 if (issue == null) return answer;
                 if (correction) break;
-                remaining = remainingCalls(run);
+                remaining = remainingCalls(run,limits);
                 if (remaining<=0) break;
                 context = issue.correction + " Give a complete corrected answer to the original request.";
             }

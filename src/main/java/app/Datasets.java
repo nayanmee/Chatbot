@@ -6,6 +6,7 @@ import java.sql.*;
 import java.util.*;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import static org.springframework.http.HttpStatus.*;
@@ -18,9 +19,11 @@ final class Datasets {
     record Binding(UUID chatId, String datasetId) {}
     private final RunStore store;
     private final Path root;
+    private final WorkspaceSettings settings;
 
-    Datasets(RunStore store, Environment env) {
+    Datasets(RunStore store, Environment env, WorkspaceSettings settings) {
         this.store = store;
+        this.settings = settings;
         root = Path.of(env.getProperty("DATASET_ROOT","target/fixtures")).toAbsolutePath();
     }
 
@@ -60,39 +63,53 @@ final class Datasets {
     @GetMapping("/datasets/{id}/schema")
     List<Column> schema(@PathVariable("id") String id) {
         if (list().stream().noneMatch(d -> d.id().equals(id))) throw new ResponseStatusException(NOT_FOUND);
-        return inspect(root.resolve(id+".db"));
+        // A lower upload limit must not hide previously accepted databases.
+        return inspect(root.resolve(id+".db"), WorkspaceSettings.MAX_COLUMNS);
     }
 
-    private List<Column> inspect(Path path) {
+    static final class InvalidDataset extends RuntimeException {
+        InvalidDataset(String reason) { super(reason); }
+    }
+
+    private List<Column> inspect(Path path, int maxColumns) {
         List<Column> columns = new ArrayList<>();
         try (var c = DriverManager.getConnection("jdbc:sqlite:"+path.toUri()+"?mode=ro&immutable=1");
              var statement = c.createStatement()) {
             statement.execute("PRAGMA trusted_schema=OFF");
-            statement.setQueryTimeout(4);
-            try (var result = statement.executeQuery("""
+            try (var schema = c.prepareStatement("""
                 SELECT t.name,p.name,p.type FROM pragma_table_list t JOIN pragma_table_info(t.name) p
-                WHERE t.schema='main' AND t.type='table' AND t.name NOT LIKE 'sqlite_%' LIMIT 501
+                WHERE t.schema='main' AND t.type='table' AND t.name NOT LIKE 'sqlite_%' LIMIT ?
                 """)) {
-                while (result.next()) columns.add(new Column(result.getString(1),result.getString(2),result.getString(3)));
+                schema.setQueryTimeout(4);
+                schema.setInt(1, maxColumns + 1);
+                try (var result = schema.executeQuery()) {
+                    while (result.next()) columns.add(new Column(result.getString(1),result.getString(2),result.getString(3)));
+                }
             }
         } catch (SQLException e) {
-            throw new ResponseStatusException(BAD_REQUEST,"Cannot read SQLite schema");
+            throw new InvalidDataset("Cannot read the database. Choose a standalone, unencrypted SQLite file.");
         }
-        if (columns.isEmpty() || columns.size()>500) throw new ResponseStatusException(BAD_REQUEST);
+        if (columns.isEmpty()) throw new InvalidDataset("Choose a SQLite database with at least one readable table.");
+        if (columns.size() > maxColumns)
+            throw new InvalidDataset("This database exceeds the limit of " + maxColumns + " columns across all tables. Adjust it in Settings under Dataset uploads.");
         return columns;
     }
 
     @PostMapping("/datasets")
     Dataset upload(@RequestParam("file") MultipartFile file) throws IOException {
+        var limits = settings.values();
+        long maxBytes = limits.uploadMb() * 1024L * 1024;
+        if (file.getSize() > maxBytes) throw new MaxUploadSizeExceededException(maxBytes);
         String name = Objects.toString(file.getOriginalFilename(),"");
-        if (!name.matches("(?i)[^/\\\\]{1,120}\\.(db|sqlite|sqlite3)")) throw new ResponseStatusException(BAD_REQUEST);
+        if (!name.matches("(?i)[^/\\\\]{1,120}\\.(db|sqlite|sqlite3)"))
+            throw new InvalidDataset("Use a filename of 1–120 characters followed by .db, .sqlite or .sqlite3.");
         String id = UUID.randomUUID().toString();
         Files.createDirectories(root);
         var temp = Files.createTempFile(root,"upload-",".part");
         var dest = root.resolve(id+".db");
         try {
             file.transferTo(temp);
-            inspect(temp);
+            inspect(temp, limits.maxColumns());
             Files.move(temp,dest,StandardCopyOption.ATOMIC_MOVE);
             try {
                 store.db.update("INSERT INTO datasets VALUES(?,?)",id,name);
@@ -104,5 +121,28 @@ final class Datasets {
         } finally {
             Files.deleteIfExists(temp);
         }
+    }
+}
+
+// The servlet can reject a multipart request before Spring selects the controller.
+@RestControllerAdvice
+final class UploadErrors {
+    private final WorkspaceSettings settings;
+
+    UploadErrors(WorkspaceSettings settings) { this.settings = settings; }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(CONTENT_TOO_LARGE)
+    Map<String,String> tooLarge(MaxUploadSizeExceededException error) {
+        long bytes = error.getMaxUploadSize();
+        long mb = bytes > 0 ? bytes / (1024L * 1024) : settings.values().uploadMb();
+        return Map.of("error", "This file exceeds the current upload limit of " + mb + " MB."
+            + (mb < WorkspaceSettings.MAX_UPLOAD_MB ? " Adjust it in Settings under Dataset uploads." : ""));
+    }
+
+    @ExceptionHandler(Datasets.InvalidDataset.class)
+    @ResponseStatus(BAD_REQUEST)
+    Map<String,String> invalid(Datasets.InvalidDataset error) {
+        return Map.of("error", error.getMessage());
     }
 }

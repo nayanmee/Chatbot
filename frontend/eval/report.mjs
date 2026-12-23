@@ -156,7 +156,7 @@ const reproduce = {
   U2: "Reload during a tool, again at clarification and after replying. Attempt a duplicate reply.",
   U3: "Submit in one tab, try a second tab in that chat and start a separate chat plus a saved CLI run.",
   U4: "Delay chat bindings. Submit on support and delay the acknowledgement. Switch to e-commerce, open its schema, then release the acknowledgement.",
-  U5: "Upload malformed, empty and oversized databases followed by a valid renamed schema.",
+  U5: "Reject malformed, empty and oversized files. Upload a valid renamed schema. Check saved limits, cancellation, reset and conflicting edits.",
   U6: "Inject HTTP 500, missing table, model timeout and lost acknowledgement. Retry the identical payload.",
   U7: "Save the support answer. Close the browser, append 20 misses, run the CLI twice with one UUID and inspect history after restart.",
   U8: "Using only the keyboard, send a wide table request twice rapidly. Inspect SQL and the rightmost column.",

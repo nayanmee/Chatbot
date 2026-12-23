@@ -42,6 +42,14 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - Web → select, optionally edit, then reply. CLI → enter a listed number or custom text. The submitted text becomes the clarification in memory.
 - Existing question-only rows load with empty options. The renderer never infers choices from punctuation.
 
+## Workspace settings
+
+- `GET /api/settings` → version, effective values, deployment defaults and allowed ranges.
+- `POST /api/settings` → version and all six values. Reject invalid input (400) and stale edits (409). Commit one SQLite row before applying the update.
+- Resize the shared fair semaphore in place. Lowering capacity lets existing calls finish while new calls wait.
+- Snapshot call and memory limits per run through clarification. Restart interrupts pending runs and discards those snapshots.
+- Validate uploads against current limits. Read existing schemas up to the fixed 2,000-column ceiling. Multipart transport allows up to 512 MB per file and spools to disk.
+
 ## Context and answer checks
 
 - **Dataset navigation** · Show only server-confirmed chat bindings. Track the selected chat per dataset. Late acknowledgements clear only their own submitted draft. Unsent drafts remain in the tab until reload.

@@ -141,6 +141,137 @@ class RunsTest {
         assertEquals(0, active.get());
     }
 
+    private JsonNode settings() throws Exception {
+        var url = runs.resolve("settings");
+        var request = HttpRequest.newBuilder(url).GET().build();
+        return json.readTree(client.send(request, HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    private void changeModelLimit(int limit) throws Exception {
+        var settings = settings();
+        var values = settings.withObject("/values").put("modelLimit", limit);
+        var updated = post(runs.resolve("settings"), Map.of("version", settings.get("version"), "values", values), 200);
+        assertEquals(limit, updated.path("values").path("modelLimit").asInt());
+    }
+
+    @Test void settingsValidateAtomicallyAndSurviveRestart() throws Exception {
+        boot(2);
+        var url = runs.resolve("settings");
+        var initial = settings();
+        assertEquals(initial.get("values"), initial.get("defaults"));
+        var changes = initial.withObject("/values").deepCopy().put("modelLimit",3);
+        var update = Map.of("version", initial.get("version"), "values", changes);
+        for (var key : WorkspaceSettings.BOUNDS.keySet()) {
+            int max = initial.at("/bounds/"+key+"/max").asInt();
+            changes.put(key, max+1);
+            post(url,update,400);
+            changes.put(key, 1.5);
+            post(url,update,400);
+            changes.put(key, 0);
+            post(url,update,400);
+            changes.remove(key);
+            post(url,update,400);
+            changes.set(key,initial.get("values").get(key));
+        }
+        changes.put("unexpected",1);
+        post(url,update,400);
+        assertEquals(initial, settings());
+        changes.remove("unexpected");
+        changes.put("uploadMb",64).put("modelLimit",3);
+        var saved = post(url,update,200);
+        changes.put("uploadMb",1);
+        post(url,update,409);
+        assertEquals(saved,settings());
+        server.close();
+        boot(2);
+        assertEquals(saved,settings());
+        assertEquals(64,settings().at("/values/uploadMb").asInt());
+        post(runs.resolve("settings"),Map.of("version",saved.get("version"),"values",saved.get("defaults")),200);
+        server.close();
+        boot(1);
+        assertEquals(1,settings().at("/values/modelLimit").asInt());
+        assertEquals(32,settings().at("/values/uploadMb").asInt());
+        assertEquals(0,calls.get());
+    }
+
+    @Test void settingsRemainStableAcrossClarification() throws Exception {
+        boot(2);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"What is the latency?");
+        tool("ask_user",Map.of("question","Human or bot?","options",List.of()));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var initial = settings();
+        var fields = initial.withObject("/values").put("maxModelCalls",2)
+            .put("compactTokens",1).put("recentTurns",1);
+        post(runs.resolve("settings"),Map.of("version",initial.get("version"),"values",fields),200);
+        var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
+        post(runs.resolve("runs/"+id+"/reply"),Map.of("callId",call,"answer","Human"),202);
+        tool("save_preference",Map.of("key","format","value","short"));
+        nextCall().complete("save");
+        nextCall().complete("Original answer");
+        await(id,"COMPLETED");
+        assertEquals(3,calls.get());
+        var second = turn(chat,"Next question");
+        nextCall().complete("Next answer");
+        await(second,"COMPLETED");
+        contexts.clear();
+        offersTools.clear();
+        var third = turn(chat,"One more");
+        nextCall().complete("Earlier summary");
+        nextCall().complete("Final answer");
+        await(third,"COMPLETED");
+        assertTrue(contexts.remove().contains("Original answer"));
+        var latest = contexts.remove();
+        assertTrue(latest.contains("Next answer") && !latest.contains("Original answer"));
+        assertEquals(2, offersTools.size());
+        offersTools.remove();
+        assertFalse(offersTools.remove(), "Compaction leaves only the final model call");
+    }
+
+    @Test void liveLimitAcrossClients() throws Exception {
+        boot(1);
+        var saved = save();
+        var web = turn(UUID.randomUUID(), "First web request");
+        var first = nextCall();
+        var cli = RunQuestion.submit(runs, saved, UUID.randomUUID());
+        await(cli, "RUNNING");
+        assertNull(entered.poll(200, TimeUnit.MILLISECONDS));
+
+        // Growing the limit releases a waiting CLI call before the web call finishes.
+        changeModelLimit(3);
+        var second = nextCall();
+        var anotherWeb = turn(UUID.randomUUID(), "Another web request");
+        var third = nextCall();
+        assertEquals(3, active.get());
+
+        var queuedCli = RunQuestion.submit(runs, saved, UUID.randomUUID());
+        await(queuedCli, "RUNNING");
+        changeModelLimit(1);
+        assertEquals(3, active.get());
+        first.complete("first");
+        await(web, "COMPLETED");
+        second.complete("second");
+        await(cli, "COMPLETED");
+        assertNull(entered.poll(200, TimeUnit.MILLISECONDS));
+        assertEquals(1, active.get());
+        third.complete("third");
+        await(anotherWeb, "COMPLETED");
+
+        // A fresh request still shares the lower limit with the previously queued CLI call.
+        var fourth = nextCall();
+        var lastWeb = turn(UUID.randomUUID(), "Last web request");
+        await(lastWeb, "RUNNING");
+        assertNull(entered.poll(200, TimeUnit.MILLISECONDS));
+        fourth.complete("fourth");
+        nextCall().complete("fifth");
+        await(queuedCli, "COMPLETED");
+        await(lastWeb, "COMPLETED");
+        assertEquals(5, calls.get());
+        assertEquals(3, peak.get());
+        assertEquals(0, active.get());
+    }
+
     @Test void duplicateRaceLostResponseAndRestart() throws Exception {
         boot(2);
         var saved = save();

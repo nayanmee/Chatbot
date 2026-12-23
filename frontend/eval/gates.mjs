@@ -2,12 +2,17 @@ import fs from "node:fs";
 import { exec } from "./runtime.mjs";
 import { packaging } from "./compose.mjs";
 const java = {
-  R1: "fiveDistinctRequestsAcrossBothClients",
+  R1: ["fiveDistinctRequestsAcrossBothClients", "liveLimitAcrossClients"],
   R2: "duplicateRaceLostResponseAndRestart",
-  R3: "interactiveSlotAndFailureCleanupAtLimitOne",
+  R3: [
+    "interactiveSlotAndFailureCleanupAtLimitOne",
+    "settingsValidateAtomicallyAndSurviveRestart",
+    "uploadLimitsApplyToNewDatasetsOnly",
+    "invalidUploadsExplainWhatToChange",
+  ],
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",
   R5: "clarificationAndSessionSurviveReconnect",
-  R6: "compactionKeepsOriginalHistoryAndRecentTurns",
+  R6: ["compactionKeepsOriginalHistoryAndRecentTurns", "settingsRemainStableAcrossClarification"],
   R7: [
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
     "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",
@@ -30,14 +35,16 @@ export async function gates(suite, built) {
     let cases = {},
       error;
     try {
-      const file = "target/surefire-reports/TEST-app.RunsTest.xml";
       if (kind === "java") {
         if (!built) throw Error("Build failed");
         const start = Date.now();
         exec("mvn", ["-q", "test", "-Dmaven.test.failure.ignore=true"]);
-        if (fs.statSync(file).mtimeMs < start - 10) throw Error("No fresh JUnit evidence");
-      }
-      cases = JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind, file]));
+        for (const name of ["RunsTest", "UploadSettingsTest"]) {
+          const file = "target/surefire-reports/TEST-app." + name + ".xml";
+          if (fs.statSync(file).mtimeMs < start - 10) throw Error("No fresh JUnit evidence for " + name);
+          Object.assign(cases, JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind, file])));
+        }
+      } else cases = JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind]));
     } catch (e) {
       error = e.message;
     }

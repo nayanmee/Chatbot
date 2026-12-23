@@ -18,6 +18,21 @@ Use the dataset tabs or the dropdown to return to each dataset’s last chat and
 - **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.
 - **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
 
+### Workspace settings
+
+Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mobile, open the menu first. **Restore defaults** previews the server defaults until you save.
+
+| Limit | Default | Range | Takes effect |
+|---|---:|---:|---|
+| Concurrent model calls | 2 | 1–16 | Immediately across web and CLI. Active calls finish. |
+| Model calls per run | 10 | 2–50 | New runs, including their summaries and clarification replies |
+| File size | 32 MB | 1–512 MB | New uploads |
+| Total columns across tables | 500 | 1–2,000 | New uploads |
+| Summary threshold | 8,000 estimated tokens | 1–64,000 | New runs |
+| Recent turns retained in full | 2 | 1–20 | New summaries |
+
+Settings persist in the local history database. Compose defaults come from `MODEL_LIMIT`, `MAX_MODEL_CALLS`, `UPLOAD_MB`, `MAX_COLUMNS`, `COMPACT_TOKENS` and `RECENT_TURNS`. The interactive limit stays at one active question per chat.
+
 ### Reproduce the saved-question demo
 
 1. In **Customer support**, ask “For each queue, what percentage of chats received a first human response within 300 seconds inclusive? Include met and total counts. Count unanswered chats as misses.”
@@ -106,7 +121,7 @@ java -cp "target/classes:$(cat target/cp)" app.Application
 kill "$MCP_PID"
 ```
 
-Open http://127.0.0.1:8080. Start with Customer support, then choose Upload SQLite and select `target/ecommerce.db`. Upload one standalone SQLite file with ordinary tables, at most 32 MB and 500 columns. Each new chat stays bound to its selected dataset. Saved questions have a play button and a copy-ID action. Keep the dataset directory and runs.db together across restarts.
+Open http://127.0.0.1:8080. Start with Customer support, then choose Upload SQLite and select `target/ecommerce.db`. Upload one standalone SQLite file with ordinary tables. Adjust upload limits in **Settings** under **Dataset uploads**. Each new chat stays bound to its selected dataset. Saved questions have a play button and a copy-ID action. Keep the dataset directory and runs.db together across restarts.
 
 Try “For each product category show total revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200. To append support misses in the web app run `python demo/support.py batch data/datasets/support.db`.
 

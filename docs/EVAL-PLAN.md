@@ -56,7 +56,7 @@ Each ID describes a repeatable journey. P0 covers release risks. P1 extends cove
 | U2 P0 | Refresh or close tab during a tool, during clarification and just before completion | Reconnect to same ID. Pending question visible. Submit one reply, reject duplicate. Full trace without duplication. |
 | U3 P0 | Two tabs in same chat, two independent chats, CLI rerun during a chat | No overlapping interactive turns in one chat. Other chats and saved runs proceed. Late replies stay with their originating chat. |
 | U4 P0 | Delay bindings/schema and switch dataset while another request finishes | No incorrect flash of data, stale sidebar, wrong schema, draft loss or unexpected navigation. |
-| U5 P0 | Upload invalid, empty and oversized files, then valid file with unfamiliar names | Clear failure, no phantom dataset or broken previous selection. Valid upload works immediately. |
+| U5 P0 | Upload invalid, empty and oversized files, then a valid file with unfamiliar names. Edit workspace limits. | Specific errors, stable selection, valid upload. Check cancel, validation, save, reload, reset and stale edits. |
 | U6 P0 | Force API error, MCP error, provider timeout and lost acknowledgement | Useful status, no permanent spinner, next request succeeds, retries recover original run. |
 | U7 P0 | Real browser save → close → batch → real CLI → reopen → restart | Both timestamps, answers and traces available. Changed result explained by batch. Same UUID recovers same run. |
 | U8 P1 | Keyboard only, narrow display, long table/SQL, rapid Enter, slow loading | Visible focus, no accidental extra turn, last answer and controls reachable, tables scroll within bounds. |

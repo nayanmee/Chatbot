@@ -28,7 +28,11 @@ services:
     environment:
       SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
       MODEL_LIMIT: "${MODEL_LIMIT:-2}"
+      MAX_MODEL_CALLS: "${MAX_MODEL_CALLS:-10}"
       COMPACT_TOKENS: "${COMPACT_TOKENS:-8000}"
+      RECENT_TURNS: "${RECENT_TURNS:-2}"
+      UPLOAD_MB: "${UPLOAD_MB:-32}"
+      MAX_COLUMNS: "${MAX_COLUMNS:-500}"
       DATASET_ROOT: /data/datasets
       RUN_DB: /data/state/runs.db
       MCP_URL: http://mcp:8787/mcp

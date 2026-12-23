@@ -25,8 +25,11 @@ import {
   X,
   PanelLeft,
   Copy,
+  Settings as Gear,
+  ChevronRight,
 } from "lucide-react";
 import { StrandArt, StrandMark } from "./StrandArt";
+import { Settings } from "./Settings";
 import "./style.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -46,15 +49,15 @@ async function api(path: string, data?: object) {
         }
       : {},
   );
+  if (!r.ok && data instanceof FormData) {
+    const problem = await r.json().catch(() => null);
+    throw Error(problem?.error || "Check the server and try again.");
+  }
   if (!r.ok)
     throw Error(
       r.status === 409
         ? "This chat is already processing a request."
-        : r.status === 413
-          ? "Choose a database smaller than 32 MB."
-          : "Request failed (" +
-            r.status +
-            "). Check the server and try again.",
+        : "Request failed (" + r.status + "). Check the server and try again.",
     );
   return r.json();
 }
@@ -333,6 +336,7 @@ function App() {
     [drafts, setDrafts] = useState<Record<string, string>>({}),
     [working, setWorking] = useState<Set<string>>(new Set()),
     [schema, toggle] = useState(false),
+    [settingsOpen, showSettings] = useState(false),
     [notice, note] = useState(""),
     [transfer, setTransfer] = useState(""),
     [mobile, menu] = useState(false);
@@ -414,7 +418,7 @@ function App() {
   }
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || settingsOpen) return;
       if (e.key === "Escape") {
         menu(false);
         toggle(false);
@@ -426,7 +430,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [view]);
+  }, [view, settingsOpen]);
   // A fast local upload can finish in a single frame. Only the artwork lingers.
   useEffect(() => {
     if (!transfer || uploading) return;
@@ -460,7 +464,7 @@ function App() {
     try {
       await fn(current);
     } catch (e) {
-      if (current()) note(String(e));
+      if (current()) note(e instanceof Error ? e.message : String(e));
     } finally {
       setWorking((old) => {
         const next = new Set(old);
@@ -602,13 +606,25 @@ function App() {
           </button>
         ))}
         <div className="foot">
-          <Database />
-          <div>
-            SQLite workspace
-            <small>
-              {datasets.length} {datasets.length === 1 ? "dataset" : "datasets"}
-            </small>
-          </div>
+          <button
+            aria-label="Settings"
+            aria-haspopup="dialog"
+            onClick={() => {
+              menu(false);
+              note("");
+              showSettings(true);
+            }}
+          >
+            <Gear />
+            <span>
+              Settings
+              <small>
+                {datasets.length}{" "}
+                {datasets.length === 1 ? "dataset" : "datasets"}
+              </small>
+            </span>
+            <ChevronRight />
+          </button>
         </div>
       </aside>
       <main>
@@ -656,15 +672,24 @@ function App() {
               e.target.value = "";
               if (f)
                 act("upload", async (current) => {
+                  if (f.size > 512 * 1024 * 1024) {
+                    note(
+                      "Upload failed. The maximum supported file size is 512 MB.",
+                    );
+                    return;
+                  }
                   setTransfer(f.name);
                   toggle(false);
                   menu(false);
                   const form = new FormData();
                   form.append("file", f);
-                  const d = await api("datasets", form).catch(() => {
+                  const d = await api("datasets", form).catch((e) => {
                     if (current()) setTransfer("");
                     throw Error(
-                      "Upload failed. Choose a standalone SQLite file with readable tables (max 32 MB and 500 columns).",
+                      "Upload failed. " +
+                        (e instanceof TypeError
+                          ? "Check your connection and try again."
+                          : e.message),
                     );
                   });
                   await client.invalidateQueries({ queryKey: ["datasets"] });
@@ -786,6 +811,14 @@ function App() {
           </div>
         )}
       </main>
+      {settingsOpen && (
+        <Settings
+          onClose={(saved) => {
+            showSettings(false);
+            if (saved) note("Workspace settings saved");
+          }}
+        />
+      )}
       {schema && (
         <>
           <button

@@ -15,7 +15,7 @@ import java.util.concurrent.Semaphore;
 final class SarvamModel extends BaseLlm implements AutoCloseable {
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ChatCompletionsClient client;
-    private final Semaphore permits;
+    private final ModelPermits permits;
     private final io.reactivex.rxjava3.core.Scheduler waits =
         Schedulers.from(executor, true);
 
@@ -26,11 +26,32 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     SarvamModel(String key, int limit, ChatCompletionsClient provider) {
         super("deepseekv4.1-flash-1214");
         if (limit < 1) throw new IllegalArgumentException("Invalid model limit");
-        permits = new Semaphore(limit, true);
+        permits = new ModelPermits(limit);
         client = provider != null ? provider : new ChatCompletionsHttpClient(HttpOptions.builder()
             .baseUrl("https://api.sarvam.ai/v2/")
             .headers(Map.of("Authorization", "Bearer " + key))
             .timeout(60000).build(), executor);
+    }
+
+    void resize(int nextLimit) {
+        permits.resize(nextLimit);
+    }
+
+    private static final class ModelPermits extends Semaphore {
+        private int limit;
+
+        ModelPermits(int limit) {
+            super(limit, true);
+            this.limit = limit;
+        }
+
+        synchronized void resize(int nextLimit) {
+            if (nextLimit < 1) throw new IllegalArgumentException("Invalid model limit");
+            // Keep the same fair queue. A negative balance drains as active calls finish.
+            if (nextLimit < limit) reducePermits(limit - nextLimit);
+            if (nextLimit > limit) release(nextLimit - limit);
+            limit = nextLimit;
+        }
     }
 
     @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {

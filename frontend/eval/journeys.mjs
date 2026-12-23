@@ -311,7 +311,7 @@ async function U4({ p, c, lab, enter, input, ready, menu, shot }) {
   }
 }
 
-async function U5({ p, c, lab, upload, shot, ask, expectHttp }) {
+async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
   const file = (name, buffer) => ({ name, mimeType: "application/octet-stream", buffer });
   for (const [label, f, status] of [
     ["invalid", file("bad.db", Buffer.from("not a database")), 400],
@@ -329,7 +329,8 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp }) {
   }
   await shot(p, "error");
   const r = await upload(p, path.join(lab.tmp, "inputs", "renamed.db"));
-  await until(async () => (await selected(p)) === (await r.json()).id);
+  const uploadedId = (await r.json()).id;
+  await until(async () => (await selected(p)) === uploadedId);
   await schema(p);
   await p.locator(".drawer").getByText("human_delay_s", { exact: false }).first().waitFor();
   await p.getByText("Close", { exact: true }).click();
@@ -341,6 +342,85 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp }) {
     s.trace.some((t) => t.name === "execute_readonly_sql" && t.output?.includes("1200")) &&
       (await p.locator("article").count()) === 1,
   );
+
+  const initial = await lab.api("settings");
+  const dialog = p.locator("dialog.settings");
+  const field = (name) => dialog.locator('input[name="' + name + '"]');
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  const openSettings = async () => {
+    await menu(p);
+    await p.getByRole("button", { name: "Settings", exact: true }).click();
+    await field("modelLimit").waitFor();
+  };
+  const closeSettings = async (name) => {
+    await button(name).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  const names = ["modelLimit", "uploadMb", "maxColumns", "compactTokens", "maxModelCalls", "recentTurns"];
+  const fieldsMatch = async (values) => {
+    for (const name of names)
+      if ((await field(name).inputValue()) !== String(values[name])) return false;
+    return true;
+  };
+
+  await openSettings();
+  c.check("Settings show the current workspace limits", await fieldsMatch(initial.values));
+  await shot(p, "settings");
+  await field("uploadMb").fill("1");
+  await closeSettings("Cancel");
+  await openSettings();
+  c.check(
+    "Cancel discards settings edits",
+    (await fieldsMatch(initial.values)) && (await lab.api("settings")).version === initial.version,
+  );
+  await field("uploadMb").fill("1");
+  await field("modelLimit").fill("0");
+  if (!(await button("Save changes").isDisabled())) await button("Save changes").click();
+  c.check(
+    "Invalid concurrency prevents the entire update",
+    (await dialog.isVisible()) && (await lab.api("settings")).version === initial.version,
+  );
+  await field("modelLimit").fill("1");
+  await closeSettings("Save changes");
+  await p.reload();
+  await ready(p);
+  await openSettings();
+  const saved = await lab.api("settings");
+  c.check(
+    "Saved limits survive a reload",
+    saved.values.uploadMb === 1 && saved.values.modelLimit === 1 && (await fieldsMatch(saved.values)),
+  );
+  await closeSettings("Cancel");
+
+  // The browser may reject an oversized file before sending a request.
+  expectHttp(413, /\/datasets$/);
+  await p.locator("input[type=file]").setInputFiles(file("large.db", Buffer.alloc(2 * 1024 * 1024)));
+  await notice(p).filter({ hasText: /\b1\s*Mi?B\b/i }).waitFor();
+  c.check(
+    "Upload reports the configured 1 MB limit and keeps the dataset",
+    (await selected(p)) === uploadedId && (await lab.api("datasets")).length === 2,
+  );
+  await openSettings();
+  await button("Restore defaults").click();
+  c.check(
+    "Restore defaults only changes the draft",
+    (await fieldsMatch(initial.defaults)) && (await lab.api("settings")).version === saved.version,
+  );
+  await closeSettings("Save changes");
+  const restored = await lab.api("settings");
+  c.check(
+    "Saving defaults restores workspace limits",
+    Object.entries(initial.defaults).every(([name, value]) => restored.values[name] === value),
+  );
+  await openSettings();
+  await field("uploadMb").fill("64");
+  await lab.api("settings", { version: restored.version, values: { ...restored.values, uploadMb: 96 } });
+  expectHttp(409, /\/settings$/);
+  await button("Save changes").click();
+  await button("Reload settings").click();
+  await until(async () => (await field("uploadMb").inputValue()) === "96");
+  c.check("Stale edits cannot overwrite a newer save", (await lab.api("settings")).values.uploadMb === 96);
+  await closeSettings("Cancel");
 }
 
 async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {

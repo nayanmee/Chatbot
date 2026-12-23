@@ -15,11 +15,16 @@ import app.RunStore.*;
 final class RunApi implements AutoCloseable {
     private final RunStore store;
     private final ChatAgent agent;
+    private final WorkspaceSettings settings;
+    // Resuming a clarification keeps its original budget. Startup interrupts all
+    // pending runs, so these snapshots have the same lifetime as the workers.
+    private final ConcurrentMap<UUID,WorkspaceSettings.Values> policies = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    RunApi(RunStore store, ChatAgent agent) {
+    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings) {
         this.store = store;
         this.agent = agent;
+        this.settings = settings;
     }
 
     record Save(UUID chatId, String question, UUID runId) {}
@@ -40,6 +45,7 @@ final class RunApi implements AutoCloseable {
         var accepted = store.accept(input);
         var run = accepted.run();
         if (!accepted.fresh()) return ResponseEntity.ok(run);
+        policies.put(run.id(),settings.values());
         dispatch(run);
         return ResponseEntity.accepted().body(run);
     }
@@ -48,15 +54,20 @@ final class RunApi implements AutoCloseable {
         try {
             workers.execute(() -> execute(run));
         } catch (RejectedExecutionException e) {
+            policies.remove(run.id());
             store.finish(run.id(), null, "Executor unavailable. Retry as a new run.");
         }
     }
 
     private void execute(Run run) {
+        boolean paused = false;
         try {
             if (!store.start(run.id())) return;
-            String answer = agent.answer(run);
-            if (answer == null) return;
+            String answer = agent.answer(run,policies.get(run.id()));
+            if (answer == null) {
+                paused = true;
+                return;
+            }
             if (answer.isBlank()) throw new IllegalStateException();
             store.finish(run.id(), answer, null);
         } catch (ChatAgent.UnverifiedAnswer e) {
@@ -64,6 +75,8 @@ final class RunApi implements AutoCloseable {
         } catch (RuntimeException e) {
             store.memory.failOpen(run.id());
             store.finish(run.id(), null, "Agent execution failed. Check model and MCP availability, then retry.");
+        } finally {
+            if (!paused) policies.remove(run.id());
         }
     }
 
