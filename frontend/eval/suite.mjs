@@ -30,7 +30,7 @@ export const catalog = {
   R3: "Runtime limits, failure cleanup and busy chat",
   R4: "Interrupted work without automatic replay",
   R5: "Clarification, session and trace persistence",
-  R6: "Context compaction and history",
+  R6: "Prompt usage, context window and history compaction",
   R7: "Saved intent, formatting and independent follow-ups",
   R8: "Hard kill with queued, running and paused work",
   S1: "Read-only SQL and attachment denial",

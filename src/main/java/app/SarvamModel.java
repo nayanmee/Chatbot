@@ -14,6 +14,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
 final class SarvamModel extends BaseLlm implements AutoCloseable {
+    static final String MODEL_ID = "deepseekv4.1-flash-1214";
+    static final String API = "https://api.sarvam.ai/v2/";
+    final ModelCatalog catalog;
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ChatCompletionsClient client;
     private final ModelPermits permits;
@@ -25,11 +28,12 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     SarvamModel(String key, int limit, ChatCompletionsClient provider) {
-        super("deepseekv4.1-flash-1214");
+        super(MODEL_ID);
         if (limit < 1) throw new IllegalArgumentException("Invalid model limit");
         permits = new ModelPermits(limit);
+        catalog = new ModelCatalog(provider == null ? key : null);
         client = provider != null ? provider : new ChatCompletionsHttpClient(HttpOptions.builder()
-            .baseUrl("https://api.sarvam.ai/v2/")
+            .baseUrl(API)
             .headers(Map.of("Authorization", "Bearer " + key))
             .timeout(60000).build(), executor);
     }
@@ -113,6 +117,8 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                 return client.complete(request.toBuilder().model(model()).build(), false).singleOrError()
                     .doOnSuccess(response -> {
                         if (memory == null) return;
+                        Integer prompt = response.usageMetadata().flatMap(u -> u.promptTokenCount())
+                            .filter(n -> n > 0).orElse(null);
                         String tokens = response.usageMetadata().flatMap(u -> u.totalTokenCount())
                             .map(n -> n+" tokens · ").orElse("");
                         String output = response.content().map(c -> {
@@ -122,8 +128,8 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                             return tools.isEmpty() ? ChatAgent.visible(c) : "Requested "+tools;
                         }).orElse("");
                         var invalid = AnswerChecks.invalidDraft(output);
-                        if (invalid == null) memory.end(span,"COMPLETED",tokens+output);
-                        else memory.end(span,"FAILED",tokens+invalid.failure);
+                        if (invalid == null) memory.end(span,"COMPLETED",tokens+output,prompt);
+                        else memory.end(span,"FAILED",tokens+invalid.failure,prompt);
                     });
             },
             Semaphore::release, true).subscribeOn(waits).toFlowable();

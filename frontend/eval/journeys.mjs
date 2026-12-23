@@ -10,6 +10,29 @@ const answered = (p) => active(p).locator(".answer").waitFor();
 const schema = (p) => p.getByText("Schema", { exact: true }).click();
 const selected = (p) => p.locator("select").inputValue();
 const supportReply = "Use the human reply";
+const meter = (p) => p.getByRole("button", { name: /^Context usage/ });
+const usage = (p) => p.locator(".context-popover");
+
+async function checkUsage(p, c, label, prompt, { limit = 1048576, shot } = {}) {
+  const button = meter(p);
+  const expected = prompt.toLocaleString("en-US") + " / " + limit.toLocaleString("en-US");
+  await button.click();
+  await usage(p).filter({ hasText: expected }).waitFor();
+  const percent = ((100 * prompt) / limit).toFixed(2) + "%";
+  c.check(
+    label,
+    (await button.innerText()).includes(percent) &&
+      (await usage(p).evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+      })),
+    await usage(p).innerText(),
+  );
+  if (shot) await shot(p, "context");
+  await button.click();
+  await usage(p).waitFor({ state: "hidden" });
+}
+
 async function clickRun(p, menu, text) {
   await menu(p);
   await p.locator("aside .row").filter({ hasText: text }).getByLabel("Run saved question").click();
@@ -17,11 +40,18 @@ async function clickRun(p, menu, text) {
 
 async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store, menu, apiPost, openSaved }) {
   await shot(p, "empty");
+  await meter(p).click();
+  c.check("Empty chat explains the meter", /ask a question/i.test(await usage(p).innerText()));
+  await p.keyboard.press("Escape");
+  await usage(p).waitFor({ state: "hidden" });
   const before = "Earlier context";
   const after = "Later turn in the original chat";
   await ask(p, before);
   await answered(p);
   await ready(p);
+  await meter(p).click();
+  c.check("Missing token counts stay unavailable", /no token count/i.test(await usage(p).innerText()));
+  await meter(p).click();
   const release = controls.gate(question);
   const run = await ask(p, question);
   await until(
@@ -68,6 +98,10 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
       (await a.locator(".answer + .actions + details").count()) === 1,
   );
   c.check("All trace entries", (await a.locator(".step").count()) === s.trace.length);
+  c.check(
+    "Each model step stores its own input count",
+    isDeepStrictEqual(s.trace.filter((t) => t.kind === "MODEL").map((t) => t.promptTokens), [4096, 8192]),
+  );
   await shot(p, "trace");
   const saved = await store(p);
   await ask(p, after);
@@ -83,6 +117,7 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
       (await original.innerText()).includes("1,200") &&
       (await p.locator("article").count()) === 1 &&
       !(await input(p).count()) &&
+      !(await meter(p).count()) &&
       (await lab.api("runs")).length === 3,
   );
 
@@ -167,6 +202,7 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
         !lab.pauseTool &&
         (await lab.snap(r.id)).trace.some((t) => t.kind === "TOOL" && t.status === "RUNNING"),
     );
+    await checkUsage(p, c, "First prompt reaches the meter while the tool is running", 4096);
     await p.reload();
     await expand(p);
     c.check(
@@ -180,6 +216,16 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
     pause.resolve();
     await answered(p);
     await ready(p);
+    await checkUsage(p, c, "Latest prompt replaces the first count without summing calls", 8192, { shot });
+    // Refresh only the catalog limit. The persisted prompt count stays the same.
+    const model = await lab.api("model");
+    const limit = 131072;
+    await p.route("**/api/model", (route) =>
+      route.fulfill({ status: 200, body: JSON.stringify({ ...model, contextLength: limit }) }),
+    );
+    await p.reload();
+    await ready(p);
+    await checkUsage(p, c, "Reload restores prompt usage and applies the updated model limit", 8192, { limit });
   } finally {
     pause.resolve();
     lab.pauseTool = null;
@@ -558,6 +604,8 @@ async function U5(ctx) {
   const initial = await lab.api("settings");
   const dialog = p.locator("dialog.settings");
   const field = (name) => dialog.locator('input[name="' + name + '"]');
+  const slider = dialog.getByRole("slider", { name: "Adjust summary threshold" });
+  const threshold = field("compactTokens");
   const button = (name) => dialog.getByRole("button", { name, exact: true });
   const openSettings = async () => {
     await menu(p);
@@ -580,7 +628,7 @@ async function U5(ctx) {
   const fieldsMatch = async (values) => {
     for (const name of names)
       if ((await field(name).inputValue()) !== String(values[name])) return false;
-    return true;
+    return (await slider.inputValue()) === String(values.compactTokens);
   };
 
   await openSettings();
@@ -588,6 +636,11 @@ async function U5(ctx) {
   await shot(p, "settings");
   await field("uploadMb").fill("1");
   await field("sqlTimeoutSeconds").fill("1");
+  const { min, max } = initial.bounds.compactTokens;
+  await slider.press("Home");
+  c.check("Summary slider starts at the server minimum", (await threshold.inputValue()) === String(min));
+  await slider.press("End");
+  c.check("Summary slider stops at the server maximum", (await threshold.inputValue()) === String(max));
   await closeSettings("Cancel");
   await openSettings();
   c.check(
@@ -613,6 +666,14 @@ async function U5(ctx) {
   await timeout.fill("1");
   c.check("A one-second SQL timeout is valid", await button("Save changes").isEnabled());
   await timeout.fill("60");
+  await threshold.fill(String(max + 1));
+  c.check("Out-of-range summary threshold blocks saving", await button("Save changes").isDisabled());
+  await threshold.fill("12345");
+  c.check("Precise token entry updates the slider", (await slider.inputValue()) === "12345");
+  await slider.press("ArrowRight");
+  c.check("Keyboard slider updates the precise threshold", (await threshold.inputValue()) === "12346");
+  await slider.scrollIntoViewIfNeeded();
+  await shot(p, "summary-slider");
   await closeSettings("Save changes");
   await p.reload();
   await ready(p);
@@ -623,6 +684,7 @@ async function U5(ctx) {
     saved.values.uploadMb === 1 &&
       saved.values.modelLimit === 1 &&
       saved.values.sqlTimeoutSeconds === 60 &&
+      saved.values.compactTokens === 12346 &&
       (await fieldsMatch(saved.values)),
   );
   await closeSettings("Cancel");

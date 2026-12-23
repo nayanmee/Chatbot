@@ -60,7 +60,16 @@ export function script(lab) {
     const m = body.messages.filter((m) => m.role === "user").at(-1).content;
     const q = m.split("Current request: ").at(-1);
     const done = body.messages.at(-1).role === "tool";
-    const result = (msg) => output(body, msg);
+    const result = (msg) => {
+      const response = output(body, msg);
+      // Two distinct prompt counts around a real tool call. Other questions
+      // omit usage so the UI must also handle missing provider metadata.
+      if (q === question) {
+        const prompt = done ? 8192 : 4096;
+        response.usage = { prompt_tokens: prompt, completion_tokens: 63, total_tokens: prompt + 63 };
+      }
+      return response;
+    };
     const text = (content) => result({ content });
     if (holds.has(q)) await holds.get(q).promise;
     if (q === "Timeout") await sleep(4700);

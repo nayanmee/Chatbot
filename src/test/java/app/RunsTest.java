@@ -423,6 +423,49 @@ class RunsTest {
         assertFalse(Memory.clean("payload sk_synthetic_credential").contains("synthetic"));
     }
 
+    @Test void modelWindowUsesOnlyTheConfiguredCatalogEntryAndWorksOffline() throws Exception {
+        assertEquals(131072,ModelCatalog.contextLength("""
+            {"data":[{"id":"other","context_length":900},
+                     {"id":"deepseekv4.1-flash-1214","context_length":131072}]}
+            """));
+        for (var value : List.of("0","-1","null","2.5","4294967296","\"invalid\""))
+            assertNull(ModelCatalog.contextLength("""
+                {"data":[{"id":"deepseekv4.1-flash-1214","context_length":%s}]}
+                """.formatted(value)));
+        assertNull(ModelCatalog.contextLength("{\"data\":[]}"));
+        boot(1);
+        var info = client.send(HttpRequest.newBuilder(runs.resolve("model")).GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,info.statusCode());
+        assertEquals(json.readTree("""
+            {"id":"deepseekv4.1-flash-1214","contextLength":1048576}
+            """), json.readTree(info.body()));
+        assertEquals(0,calls.get());
+    }
+
+    @Test void upgradeKeepsLegacyTotalsSeparateFromPerPromptUsage() throws Exception {
+        String path = dir.resolve("legacy.db").toString();
+        var id = UUID.randomUUID();
+        try (var conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + path);
+             var sql = conn.createStatement()) {
+            sql.execute("""
+                CREATE TABLE trace(seq INTEGER PRIMARY KEY,run TEXT,kind TEXT,name TEXT,status TEXT,
+                                  input TEXT,output TEXT,started INTEGER,ended INTEGER)
+                """);
+            sql.execute("""
+                INSERT INTO trace VALUES(1,'%s','MODEL','old','COMPLETED','','500 tokens · ok',1,2)
+                """.formatted(id));
+        }
+        var memory = new RunStore(path).memory;
+        var step = memory.begin(id,"MODEL","new","");
+        memory.end(step,"COMPLETED","600 tokens · ok",419);
+        var trace = new RunStore(path).memory.trace(id);
+        assertEquals(2,trace.size());
+        assertEquals("500 tokens · ok",trace.getFirst().output());
+        assertNull(trace.getFirst().promptTokens());
+        assertEquals(419,trace.getLast().promptTokens());
+    }
+
     @Test void compactionKeepsOriginalHistoryAndRecentTurns() throws Exception {
         boot(1);
         var chat = UUID.randomUUID();

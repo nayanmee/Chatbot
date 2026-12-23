@@ -52,7 +52,7 @@ const sections = [
       [
         "compactTokens",
         "Summary threshold",
-        "Summarize older messages at this estimated token count.",
+        "Summarize older messages when chat history reaches this estimate. The model’s context limit stays fixed.",
         "tokens",
       ],
       [
@@ -211,6 +211,10 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                       ? "Minimum " + min + " MB"
                       : min.toLocaleString() + "–" + max.toLocaleString();
                   const invalid = !valid(key);
+                  const update = (value: number) => {
+                    setDraft({ ...draft, [key]: value });
+                    setError("");
+                  };
                   return (
                     <div key={key} className="setting">
                       <div>
@@ -239,13 +243,7 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                                 ? ""
                                 : draft[key]
                             }
-                            onChange={(e) => {
-                              setDraft({
-                                ...draft,
-                                [key]: e.target.valueAsNumber,
-                              });
-                              setError("");
-                            }}
+                            onChange={(e) => update(e.target.valueAsNumber)}
                           />
                           {!automatic && <span>{unit}</span>}
                         </div>
@@ -253,6 +251,25 @@ export function Settings({ onClose }: { onClose: (saved: boolean) => void }) {
                           {automatic ? "Disk space only" : range}
                         </small>
                       </div>
+                      {key === "compactTokens" && max != null && (
+                        <input
+                          type="range"
+                          id="compactTokens-slider"
+                          className="summary-slider"
+                          aria-label="Adjust summary threshold"
+                          aria-describedby="compactTokens-description"
+                          aria-valuetext={
+                            invalid
+                              ? undefined
+                              : draft[key].toLocaleString() + " tokens"
+                          }
+                          min={min}
+                          max={max}
+                          step={1}
+                          value={invalid ? snapshot.values[key] : draft[key]}
+                          onChange={(e) => update(e.target.valueAsNumber)}
+                        />
+                      )}
                       {key === "uploadMb" && (
                         <label className="disk-only">
                           <input

@@ -21,6 +21,7 @@ export type Span = {
   output?: string | null;
   started: number;
   ended: number | null;
+  promptTokens?: number | null;
 };
 
 function time(ms: number) {

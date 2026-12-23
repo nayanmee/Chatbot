@@ -12,7 +12,7 @@ const interpreter = process.env.PYTHON || "python3";
 const python = interpreter.includes("/") ? path.resolve(interpreter) : interpreter;
 const appModel = fs
   .readFileSync("src/main/java/app/SarvamModel.java", "utf8")
-  .match(/super\("([^"]+)"\)/)?.[1];
+  .match(/MODEL_ID\s*=\s*"([^"]+)"/)?.[1];
 export const model = process.env.EVAL_MODEL || appModel || "application default";
 export const judgeModel = process.env.EVAL_JUDGE_MODEL || "deepseekv4.1-flash-1214";
 const keyfile = process.env.SARVAM_ENV_FILE;

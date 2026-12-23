@@ -61,7 +61,7 @@ for (const file of exec("git", [
 const ui = createHash("sha256");
 for (const file of [
   "main.tsx", "StrandArt.tsx", "Settings.tsx", "settings.css",
-  "ExecutionTrace.tsx", "execution-trace.css", "style.css", "index.html", "vite.config.mjs",
+  "ExecutionTrace.tsx", "execution-trace.css", "ContextMeter.tsx", "style.css", "index.html", "vite.config.mjs",
 ])
   ui.update(fs.readFileSync("frontend/" + file));
 const meta = {

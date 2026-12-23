@@ -16,17 +16,22 @@ final class RunApi implements AutoCloseable {
     private final RunStore store;
     private final ChatAgent agent;
     private final WorkspaceSettings settings;
+    private final ModelCatalog catalog;
     // Keep only the budget and structural hints while waiting for a reply.
     // Startup interrupts pending runs, so these have the same lifetime as the workers.
     private record Execution(WorkspaceSettings.Values limits, ChatTools tools) {}
     private final ConcurrentMap<UUID,Execution> executions = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings) {
+    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings, SarvamModel model) {
         this.store = store;
         this.agent = agent;
         this.settings = settings;
+        this.catalog = model.catalog;
     }
+
+    @GetMapping("/model")
+    ModelCatalog.Info model() { return catalog.get(); }
 
     record Save(UUID chatId, String question, UUID runId) {}
 

@@ -34,6 +34,7 @@ import { StrandArt, StrandMark } from "./StrandArt";
 import { Settings } from "./Settings";
 import "./style.css";
 import { ExecutionTrace, type Span } from "./ExecutionTrace";
+import { ContextMeter, type PromptUsage } from "./ContextMeter";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -86,6 +87,7 @@ const active = (r: Run) =>
 
 function Result({
   item,
+  onPrompt,
   save,
   reload,
   label,
@@ -93,6 +95,7 @@ function Result({
   branching,
 }: {
   item: Run;
+  onPrompt?: (usage: PromptUsage) => void;
   save?: (r: Run) => void;
   reload: () => void;
   label?: string;
@@ -106,6 +109,16 @@ function Result({
   const message = r.answer || (!r.error && snap?.pending?.question);
   const choices = snap?.pending?.options ?? [];
   const replyForm = useRef<HTMLFormElement>(null);
+  // Each tool round sends a new prompt. Summaries use a separate request.
+  const lastCall = onPrompt
+    ? snap?.trace.findLast(
+        (span) => span.kind === "MODEL" && span.ended != null,
+      )
+    : undefined;
+  useEffect(() => {
+    if (onPrompt && lastCall)
+      onPrompt({ runId: item.id, tokens: lastCall.promptTokens ?? null });
+  }, [onPrompt, item.id, lastCall?.seq, lastCall?.promptTokens]);
   useEffect(() => {
     // The choices arrive after the initial scroll to the new turn.
     replyForm.current?.scrollIntoView({ block: "nearest" });
@@ -401,6 +414,7 @@ function App() {
     inFlight = useRef(new Set<string>()),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
     [working, setWorking] = useState<Set<string>>(new Set()),
+    [usage, setUsage] = useState<PromptUsage>(),
     [schema, toggle] = useState(false),
     [settingsOpen, showSettings] = useState(false),
     [choice, chooseUpload] = useState<UploadChoice>(),
@@ -432,6 +446,12 @@ function App() {
     queryKey: ["schema", ds, dataset?.revision],
     queryFn: () => api("datasets/" + ds + "/schema"),
     enabled: !!dataset,
+  });
+  const { data: model } = useQuery<{ id: string; contextLength: number }>({
+    queryKey: ["model"],
+    queryFn: () => api("model"),
+    staleTime: 5 * 60_000,
+    refetchInterval: 5 * 60_000,
   });
   const {
     data: bindings = [],
@@ -471,6 +491,7 @@ function App() {
       ? all.filter((r) => r.savedQuestionId === question.id)
       : [],
     original = question && turns.find((r) => r.id === question.runId);
+  const latest = turns.at(-1);
   const busySaved = new Set(
     all
       .filter((r) => r.savedQuestionId && active(r))
@@ -944,8 +965,8 @@ function App() {
                 <h1>{question.text}</h1>
                 {!question.runId && (
                   <p>
-                    This question has no linked original answer. A new chat
-                    will start with just the selected result.
+                    This question has no linked original answer. A new chat will
+                    start with just the selected result.
                   </p>
                 )}
                 {executions.map((run, i) => (
@@ -1004,6 +1025,7 @@ function App() {
                 <Result
                   key={r.id}
                   item={r}
+                  onPrompt={r.id === latest?.id ? setUsage : undefined}
                   reload={reload}
                   save={(run) =>
                     act("save:" + run.id, async (current) => {
@@ -1050,6 +1072,15 @@ function App() {
                   <i className={dataset && !isError ? "connected" : ""} />
                   <span>{name}</span>
                 </small>
+                <ContextMeter
+                  key={slot}
+                  model={model}
+                  empty={!latest}
+                  pending={!!latest && active(latest)}
+                  tokens={
+                    usage?.runId === latest?.id ? usage?.tokens : undefined
+                  }
+                />
                 <button
                   disabled={blocked || !text.trim()}
                   className="send"

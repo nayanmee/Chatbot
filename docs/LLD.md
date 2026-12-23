@@ -73,6 +73,10 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 
 ## Workspace settings
 
+- `GET /api/model` → configured model ID and context length. Cache the matching Sarvam catalog entry for six hours. If unavailable, use the last known limit or the documented 1,048,576 tokens and retry after five minutes.
+- Each model trace saves nullable `promptTokens` alongside its output. SSE and historical snapshots expose the same value. The chat meter uses the latest finished `MODEL` step in the current turn, excluding compaction and generated tokens.
+- The slider and numeric input share `compactTokens` (1–64,000). Compaction estimates chat history at four characters per token and keeps the configured number of recent turns intact.
+
 - `GET /api/settings` → version, effective values, deployment defaults and allowed ranges.
 - `POST /api/settings` → version and all seven values. Reject invalid input (400) and stale edits (409). Commit one SQLite row before applying the update.
 - Resize the shared fair semaphore in place. Lowering capacity lets existing calls finish while new calls wait.

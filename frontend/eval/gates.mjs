@@ -23,7 +23,12 @@ const java = {
     "schemaHintsAreBoundedStructuralAndRunLocal",
     "discoveredColumnsCanStillNeedClarificationBeforeCombining",
   ],
-  R6: ["compactionKeepsOriginalHistoryAndRecentTurns", "settingsRemainStableAcrossClarification"],
+  R6: [
+    "compactionKeepsOriginalHistoryAndRecentTurns",
+    "settingsRemainStableAcrossClarification",
+    "modelWindowUsesOnlyTheConfiguredCatalogEntryAndWorksOffline",
+    "upgradeKeepsLegacyTotalsSeparateFromPerPromptUsage",
+  ],
   R7: [
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
     "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",

@@ -30,6 +30,9 @@ Updates replace the entire SQLite file. Keep a backup if you need the previous r
 
 Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mobile, open the menu first. **Restore defaults** previews the server defaults until you save.
 
+- **Context** next to Send shows the latest model prompt as a percentage of the context window. Click for exact input tokens and model details. Older traces without an input count show a dash.
+- **Settings → Chat history → Summary threshold** controls when older messages are summarized. Drag the slider or type a precise token count. This changes the history budget for new runs and leaves the model window fixed.
+
 | Limit | Default | Range | Takes effect |
 |---|---:|---:|---|
 | Concurrent model calls | 2 | 1–16 | Immediately across web and CLI. Active calls finish. |

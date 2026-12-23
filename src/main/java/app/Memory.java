@@ -10,7 +10,7 @@ import static org.springframework.http.HttpStatus.*;
 /** Durable conversation projections. No model credentials or hidden reasoning in events. */
 final class Memory {
     record Trace(long seq, String kind, String name, String status, String input,
-                 String output, long started, Long ended) {}
+                 String output, long started, Long ended, Integer promptTokens) {}
     record Prompt(String callId, String question, List<String> options) {
         static Prompt parse(String id, Map<String,Object> args) {
             if (!(args.get("question") instanceof String q) || q.isBlank() || q.length()>2000 ||
@@ -39,8 +39,12 @@ final class Memory {
         db.execute("""
             CREATE TABLE IF NOT EXISTS trace(
               seq INTEGER PRIMARY KEY, run TEXT, kind TEXT, name TEXT, status TEXT,
-              input TEXT, output TEXT, started INTEGER, ended INTEGER)
+              input TEXT, output TEXT, started INTEGER, ended INTEGER, prompt_tokens INTEGER)
             """);
+        // Old traces have only the total as text. Their input count is unknown.
+        if (db.queryForObject("SELECT count(*) FROM pragma_table_info('trace') WHERE name='prompt_tokens'",
+                Integer.class) == 0)
+            db.execute("ALTER TABLE trace ADD COLUMN prompt_tokens INTEGER");
         db.execute("CREATE INDEX IF NOT EXISTS by_run ON trace(run,seq)");
         db.execute("""
             CREATE TABLE IF NOT EXISTS clarifications(
@@ -92,8 +96,12 @@ final class Memory {
     }
 
     void end(long span, String status, String output) {
-        db.update("UPDATE trace SET status=?,output=?,ended=? WHERE seq=? AND ended IS NULL",
-            status,preview(output),System.currentTimeMillis(),span);
+        end(span,status,output,null);
+    }
+
+    void end(long span, String status, String output, Integer promptTokens) {
+        db.update("UPDATE trace SET status=?,output=?,ended=?,prompt_tokens=? WHERE seq=? AND ended IS NULL",
+            status,preview(output),System.currentTimeMillis(),promptTokens,span);
     }
 
     void failOpen(UUID run) {
@@ -107,7 +115,8 @@ final class Memory {
             ORDER BY seq
             """, (r,i) ->
             new Trace(r.getLong("seq"),r.getString("kind"),r.getString("name"),r.getString("status"),
-                r.getString("input"),r.getString("output"),r.getLong("started"),r.getObject("ended")==null ? null : r.getLong("ended")),
+                r.getString("input"),r.getString("output"),r.getLong("started"),r.getObject("ended")==null ? null : r.getLong("ended"),
+                r.getObject("prompt_tokens")==null ? null : r.getInt("prompt_tokens")),
             run.toString(), run.toString());
     }
 
