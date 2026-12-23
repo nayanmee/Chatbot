@@ -7,6 +7,8 @@ import com.google.genai.types.HttpOptions;
 import io.reactivex.rxjava3.core.Flowable;
 import io.reactivex.rxjava3.schedulers.Schedulers;
 import java.util.Map;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
@@ -36,8 +38,22 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     BaseLlm traced(Memory memory, java.util.UUID run, String kind) {
+        return traced(memory,run,kind,Integer.MAX_VALUE);
+    }
+
+    BaseLlm traced(Memory memory, java.util.UUID run, String kind, int remaining) {
+        var calls = new AtomicInteger(remaining);
         return new BaseLlm(model()) {
             @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
+                // Reserve the last dispatch for synthesis. Another tool request could
+                // otherwise consume the entire budget with no turn left for an answer.
+                if (calls.decrementAndGet()==0) {
+                    var last = request.toBuilder().tools(Map.of());
+                    request.config().ifPresent(c -> last.config(c.toBuilder().tools(List.of()).build()));
+                    request = last.appendInstructions(List.of(
+                        "This is the final call. Answer from verified results for the current request. "
+                        + "If evidence is insufficient, explain the limitation without guessing.")).build();
+                }
                 return invoke(request, memory, run, kind);
             }
             @Override public BaseLlmConnection connect(LlmRequest request) {

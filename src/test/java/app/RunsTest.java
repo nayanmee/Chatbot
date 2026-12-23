@@ -31,11 +31,13 @@ class RunsTest {
     final AtomicInteger active = new AtomicInteger(), peak = new AtomicInteger(), calls = new AtomicInteger();
 
     final BlockingQueue<String> contexts = new LinkedBlockingQueue<>();
+    final Queue<Boolean> offersTools = new ConcurrentLinkedQueue<>();
     final Queue<Part> scripted = new ConcurrentLinkedQueue<>();
 
     // Independently count at the actual transport seam, below the production semaphore.
     final ChatCompletionsClient fake = (request, stream) -> Flowable.fromCallable(() -> {
         contexts.add(request.contents().toString());
+        offersTools.add(!request.tools().isEmpty() || !request.config().flatMap(c -> c.tools()).orElse(List.of()).isEmpty());
         calls.incrementAndGet();
         peak.accumulateAndGet(active.incrementAndGet(), Math::max);
         var gate = new CompletableFuture<String>();
@@ -328,5 +330,84 @@ class RunsTest {
         assertTrue(actual.contains("human replies"));
         assertTrue(actual.contains("table format"));
         assertFalse(actual.contains("obsolete value"));
+    }
+
+    @Test void savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        String first = "Count active listings by region. Active means currently open.";
+        var base = turn(chat, first);
+        nextCall().complete("Old result 54321");
+        await(base,"COMPLETED");
+        String follow = "Same metric, just the north.";
+        var north = turn(chat,follow);
+        nextCall().complete("Old result 12345");
+        await(north,"COMPLETED");
+        var change = turn(chat,"From now on active means open in the past month.");
+        tool("save_preference",Map.of("key","metric definition","value","Active means open in the past month"));
+        nextCall().complete("remember");
+        nextCall().complete("Changed");
+        await(change,"COMPLETED");
+        var endpoint = runs.resolve("questions");
+        post(endpoint,Map.of("runId",north,"chatId",UUID.randomUUID(),"question",follow),400);
+        post(endpoint,Map.of("runId",north,"chatId",chat,"question","mismatched"),400);
+        var frozen = post(endpoint,Map.of("runId",north,"chatId",chat,"question",follow),200);
+        var current = post(endpoint,Map.of("chatId",chat,"question","Count active listings."),200);
+        assertEquals(2,server.getBean(RunStore.class).db.queryForObject("SELECT COUNT(*) FROM questions",Integer.class));
+        server.close();
+        boot(1);
+        for (var q : List.of(frozen,current)) {
+            contexts.clear();
+            var rerun = RunQuestion.submit(runs,UUID.fromString(q.path("id").asText()),UUID.randomUUID());
+            nextCall().complete("Fresh result");
+            await(rerun,"COMPLETED");
+            String input = contexts.remove();
+            assertTrue(input.contains(first));
+            assertFalse(input.contains("Old result"));
+            assertEquals(q==current,input.contains("past month"));
+            assertEquals(q==current,input.contains("Standing definition:"));
+        }
+    }
+
+    @Test void ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes() {
+        var store = new RunStore(dir.resolve("state.db").toString());
+        var chat = UUID.randomUUID();
+        var original = store.save(chat,"What is latency?");
+        var change = store.accept(new RunStore.Request(UUID.randomUUID(),chat,
+            "From now on use delivery latency.",null,RunStore.Source.WEB)).run();
+        assertTrue(store.start(change.id()));
+        var tools = new ChatTools(store.memory,change);
+        assertEquals("saved",tools.save_preference("average time presentation","two decimals").get("status"));
+        assertEquals("error",tools.save_preference("unrecognized","do not store").get("status"));
+        assertEquals("saved",tools.save_preference("definition","latency means delivery delay").get("status"));
+        store.finish(change.id(),"ok",null);
+        assertEquals(Map.of("format","two decimals"),store.memory.preferences(chat));
+        var later = store.save(chat,"What is latency?");
+        for (var saved : List.of(original,later)) {
+            var run = store.accept(new RunStore.Request(UUID.randomUUID(),null,null,saved.id(),RunStore.Source.CLI)).run();
+            assertEquals(saved==later,store.memory.context(run).contains("latency means delivery delay"));
+            assertEquals("error",new ChatTools(store.memory,run).save_preference("format","overwrite").get("status"));
+        }
+        assertEquals("two decimals",store.memory.preferences(chat).get("format"));
+    }
+
+    @Test void lastDispatchAfterClarificationIsReservedForAnAnswer() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"How many events?");
+        tool("ask_user",Map.of("question","Which type?"));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
+        post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","Completed"),202);
+        for(int i=0;i<8;i++){
+            tool("save_preference",Map.of("key","format","value","short"));
+            nextCall().complete("step");
+        }
+        nextCall().complete("Final answer");
+        assertEquals("Final answer",await(id,"COMPLETED").path("answer").asText());
+        assertEquals(10,calls.get());
+        for(int i=0;i<9;i++)assertTrue(offersTools.remove());
+        assertFalse(offersTools.remove());
     }
 }

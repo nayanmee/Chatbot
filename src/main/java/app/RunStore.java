@@ -66,11 +66,15 @@ final class RunStore {
     private static String now() { return Instant.now().toString(); }
 
     Question save(UUID chat, String text) {
+        return save(chat, text, null);
+    }
+
+    Question save(UUID chat, String text, UUID sourceRun) {
         if (chat == null || text == null || text.isBlank()) throw new ResponseStatusException(BAD_REQUEST);
         var q = new Question(UUID.randomUUID(), chat, Memory.clean(text));
         transaction.executeWithoutResult(t -> {
             db.update("INSERT INTO questions VALUES(?,?,?)", q.id().toString(), chat.toString(), q.text());
-            db.update("INSERT INTO saved_context VALUES(?,?)",q.id().toString(),memory.meanings(chat,null));
+            memory.capture(q, sourceRun);
         });
         return q;
     }

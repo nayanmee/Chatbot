@@ -209,30 +209,61 @@ function Result({
     </article>
   );
 }
+type Binding = { chatId: string; datasetId: string };
+type Dataset = { id: string; name: string };
+type View = { ds: string; chat: string; slot: string };
+const viewFor = (ds: string, chat = ""): View => ({
+  ds,
+  chat,
+  slot: chat || crypto.randomUUID(),
+});
 function App() {
-  const [ds, choose] = useState(localStorage.datasetId || "support"),
-    [chat, select] = useState<string>(localStorage.chatId || ""),
-    [text, type] = useState(""),
+  const [view, navigate] = useState(() =>
+    viewFor(localStorage.datasetId || "support", localStorage.chatId || ""),
+  );
+  const { ds, chat, slot } = view;
+  // Keep one tab-local draft slot per chat, stable across initial binding.
+  // Switching datasets restores the last selected chat in that dataset.
+  const selected = useRef(new Map<string, View>()),
+    activeSlot = useRef(slot),
+    revision = useRef(0),
+    [created, setCreated] = useState<Record<string, View>>({}),
+    pending = useRef(new Map<string, { payload: string; key: string }>()),
+    [drafts, setDrafts] = useState<Record<string, string>>({}),
+    [working, setWorking] = useState<Set<string>>(new Set()),
     [schema, toggle] = useState(false),
-    [busy, lock] = useState(false),
     [notice, note] = useState(""),
     [mobile, menu] = useState(false);
+  const text = drafts[slot] ?? "";
+  const type = (value: string) =>
+    setDrafts((old) => ({ ...old, [slot]: value }));
   const file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
     bottom = useRef<HTMLDivElement>(null);
-  const { data: datasets = [], isError } = useQuery<
-    { id: string; name: string }[]
-  >({ queryKey: ["datasets"], queryFn: () => api("datasets") });
+  const { data: datasets = [], isError } = useQuery<Dataset[]>({
+    queryKey: ["datasets"],
+    queryFn: () => api("datasets"),
+  });
   const { data: columns = [], isError: schemaError } = useQuery<
     { tableName: string; name: string; type: string }[]
   >({
     queryKey: ["schema", ds],
     queryFn: () => api("datasets/" + ds + "/schema"),
   });
-  const { data: bindings = [], isLoading: fetchingBindings } = useQuery<
-    { chatId: string; datasetId: string }[]
-  >({ queryKey: ["bindings"], queryFn: () => api("bindings") });
-  const { data: all = [], isLoading } = useQuery<Run[]>({
+  const {
+    data: bindings = [],
+    isLoading: fetchingBindings,
+    isError: bindingError,
+  } = useQuery<Binding[]>({
+    queryKey: ["bindings"],
+    queryFn: () => api("bindings"),
+    refetchInterval: 5000,
+  });
+  const {
+    data: all = [],
+    isLoading,
+    isError: historyError,
+  } = useQuery<Run[]>({
     queryKey: ["runs"],
     queryFn: () => api("runs"),
     refetchInterval: 5000,
@@ -241,70 +272,111 @@ function App() {
     queryKey: ["questions"],
     queryFn: () => api("questions"),
   });
-  const belongs = (id: string) =>
-    (bindings.find((b) => b.chatId === id)?.datasetId ?? "support") === ds;
+  // Unknown bindings must never be guessed, even for the demo dataset.
+  const owners = new Map(bindings.map((b) => [b.chatId, b.datasetId]));
+  const belongs = (id: string) => (owners.get(id) ?? created[id]?.ds) === ds;
   const runs = all.filter((r) => belongs(r.chatId)),
     turns = runs.filter((r) => r.chatId === chat).reverse(),
     saved = questions.filter((q) => belongs(q.chatId));
   const blocked =
-    busy ||
+    working.has(slot) ||
     fetchingBindings ||
     isLoading ||
+    bindingError ||
+    historyError ||
+    !datasets.some((d) => d.id === ds) ||
+    (!!chat && !belongs(chat)) ||
     turns.some((r) => active(r) && !r.savedQuestionId);
-  const reload = () => client.invalidateQueries();
-  function open(id = "", dataset = ds) {
-    localStorage.chatId = id;
-    localStorage.datasetId = dataset;
-    choose(dataset);
-    select(id);
-    type("");
+  const reload = () => client.invalidateQueries({ queryKey: ["runs"] });
+  function open(next = viewFor(ds)) {
+    revision.current++;
+    activeSlot.current = next.slot;
+    selected.current.set(ds, view);
+    selected.current.set(next.ds, next);
+    localStorage.chatId = next.chat;
+    localStorage.datasetId = next.ds;
+    navigate(next);
     note("");
     menu(false);
     toggle(false);
   }
+  function openChat(id: string) {
+    open(created[id] ?? viewFor(ds, id));
+  }
   useEffect(() => {
+    // Discard invalid restored IDs only on load, never while navigation or a
+    // newly uploaded dataset is still being reflected in the query cache.
+    if (revision.current) return;
     if (datasets.length && !datasets.some((d) => d.id === ds))
-      open("", "support");
-  }, [datasets]);
+      open(viewFor("support"));
+    else if (chat && !fetchingBindings && !bindingError && !belongs(chat))
+      open(viewFor(ds));
+  }, [datasets, bindings, fetchingBindings, bindingError, chat, ds, created]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [chat, turns.length, turns.at(-1)?.status]);
-  async function act(fn: () => Promise<void>) {
-    if (busy) return;
-    lock(true);
+
+  // Lock only the operation that started. Navigation invalidates its right to
+  // change the foreground view, but its server-side work always continues.
+  async function act(
+    key: string,
+    fn: (current: () => boolean) => Promise<void>,
+  ) {
+    if (working.has(key)) return;
+    const started = revision.current;
+    const current = () => revision.current === started;
+    setWorking((old) => new Set(old).add(key));
     note("");
     try {
-      await fn();
-      await reload();
+      await fn(current);
     } catch (e) {
-      note(String(e));
+      if (current()) note(String(e));
     } finally {
-      lock(false);
+      setWorking((old) => {
+        const next = new Set(old);
+        next.delete(key);
+        return next;
+      });
     }
   }
-  const pending = useRef<{ payload: string; key: string } | null>(null);
   function submit(q?: Question) {
     if (!q && (blocked || !text.trim())) return;
-    act(async () => {
+    const action = q ? "rerun:" + q.id : slot;
+    if (q) openChat(q.chatId);
+    act(action, async () => {
       let id = q?.chatId || chat;
       if (!id) {
-        id = (await api("datasets/" + ds + "/chats", {})).chatId;
-        select(id);
-        localStorage.chatId = id;
+        const binding: Binding = await api("datasets/" + ds + "/chats", {});
+        id = binding.chatId;
+        const bound = { ...view, chat: id };
+        setCreated((old) => ({ ...old, [id]: bound }));
+        if (activeSlot.current === slot) {
+          localStorage.chatId = id;
+          localStorage.datasetId = ds;
+          navigate(bound);
+        }
+        if (selected.current.get(ds)?.slot === slot)
+          selected.current.set(ds, bound);
       }
       const body = q
         ? { savedQuestionId: q.id }
         : { chatId: id, question: text.trim() };
       const payload = JSON.stringify(body);
-      if (pending.current?.payload !== payload)
-        pending.current = { payload, key: crypto.randomUUID() };
-      await api("runs", {
-        ...body,
-        source: "WEB",
-        requestId: pending.current.key,
-      });
-      pending.current = null;
-      open(id);
+      let attempt = pending.current.get(action);
+      if (attempt?.payload !== payload) {
+        attempt = { payload, key: crypto.randomUUID() };
+        pending.current.set(action, attempt);
+      }
+      await api("runs", { ...body, source: "WEB", requestId: attempt.key });
+      pending.current.delete(action);
+      if (!q)
+        setDrafts((old) => {
+          if (old[slot] !== text) return old;
+          const next = { ...old };
+          delete next[slot];
+          return next;
+        });
+      await reload();
     });
   }
   const name = datasets.find((d) => d.id === ds)?.name || "Select dataset";
@@ -350,7 +422,11 @@ function App() {
         {saved.length === 0 && <small>Save a question to run it again.</small>}
         {saved.map((q) => (
           <div key={q.id} className="row">
-            <button disabled={busy} title={q.text} onClick={() => submit(q)}>
+            <button
+              disabled={working.has("rerun:" + q.id)}
+              title={q.text}
+              onClick={() => submit(q)}
+            >
               <Play />
               <span>{q.text}</span>
             </button>
@@ -374,14 +450,17 @@ function App() {
           <button
             key={id}
             className={chat === id ? "selected" : ""}
-            onClick={() => open(id)}
+            onClick={() => openChat(id)}
           >
             <MessageSquare />
             <span>{runs.findLast((r) => r.chatId === id)?.question}</span>
           </button>
         ))}
         <div className="foot">
-          <button disabled={busy} onClick={() => file.current?.click()}>
+          <button
+            disabled={working.has("upload")}
+            onClick={() => file.current?.click()}
+          >
             <Upload />
             Upload SQLite
           </button>
@@ -394,7 +473,7 @@ function App() {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (f)
-                act(async () => {
+                act("upload", async (current) => {
                   const form = new FormData();
                   form.append("file", f);
                   const d = await api("datasets", form).catch(() => {
@@ -402,8 +481,11 @@ function App() {
                       "Upload failed. Choose a standalone SQLite file with readable tables (max 32 MB and 500 columns).",
                     );
                   });
-                  open("", d.id);
-                  note("Connected " + d.name);
+                  await client.invalidateQueries({ queryKey: ["datasets"] });
+                  if (current()) {
+                    open(viewFor(d.id));
+                    note("Connected " + d.name);
+                  }
                 });
             }}
           />
@@ -425,7 +507,12 @@ function App() {
             <select
               aria-label="Dataset"
               value={ds}
-              onChange={(e) => open("", e.target.value)}
+              onChange={(e) =>
+                open(
+                  selected.current.get(e.target.value) ??
+                    viewFor(e.target.value),
+                )
+              }
             >
               {datasets.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -439,7 +526,7 @@ function App() {
             Schema
           </button>
         </header>
-        {(notice || isError) && (
+        {(notice || isError || bindingError || historyError) && (
           <button className="notice" onClick={() => note("")}>
             {notice || "Cannot reach the backend"}
             <X />
@@ -464,12 +551,14 @@ function App() {
                 item={r}
                 reload={reload}
                 save={(run) =>
-                  act(async () => {
+                  act("save:" + run.id, async (current) => {
                     await api("questions", {
+                      runId: run.id,
                       chatId: run.chatId,
                       question: run.question,
                     });
-                    note("Question saved");
+                    await client.invalidateQueries({ queryKey: ["questions"] });
+                    if (current()) note("Question saved");
                   })
                 }
               />

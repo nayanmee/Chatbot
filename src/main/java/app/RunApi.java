@@ -22,7 +22,7 @@ final class RunApi implements AutoCloseable {
         this.agent = agent;
     }
 
-    record Save(UUID chatId, String question) {}
+    record Save(UUID chatId, String question, UUID runId) {}
 
     @ExceptionHandler(Busy.class)
     ResponseEntity<?> busy(Busy conflict) {
@@ -32,7 +32,7 @@ final class RunApi implements AutoCloseable {
 
     @PostMapping("/questions")
     Question save(@RequestBody Save input) {
-        return store.save(input.chatId(), input.question());
+        return store.save(input.chatId(), input.question(), input.runId());
     }
 
     @PostMapping("/runs")

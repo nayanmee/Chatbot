@@ -37,6 +37,8 @@ final class Memory {
             """);
         db.execute("CREATE TABLE IF NOT EXISTS summaries(chat TEXT PRIMARY KEY, upto INTEGER, summary TEXT)");
         db.execute("CREATE TABLE IF NOT EXISTS saved_context(saved TEXT PRIMARY KEY, meanings TEXT)");
+        db.execute("CREATE TABLE IF NOT EXISTS definitions(run TEXT, value TEXT, PRIMARY KEY(run,value))");
+        db.execute("CREATE TABLE IF NOT EXISTS saved_origins(saved TEXT PRIMARY KEY, run TEXT, requests TEXT)");
         db.update("UPDATE trace SET status='INTERRUPTED', ended=? WHERE ended IS NULL", System.currentTimeMillis());
     }
 
@@ -108,20 +110,62 @@ final class Memory {
         });
     }
 
-    String meanings(UUID chat, UUID current) {
-        return String.join("\n",db.query("""
-            SELECT prompt,reply FROM clarifications c JOIN runs r ON r.id=c.run
-            WHERE reply IS NOT NULL AND ((chat=? AND saved IS NULL AND status='COMPLETED') OR r.id=?)
-            ORDER BY c.rowid
-            """,(r,i) -> r.getString(1)+" → "+r.getString(2),
-            chat == null ? null : chat.toString(), current == null ? null : current.toString()));
+    void define(UUID run, String value) {
+        db.update("INSERT OR IGNORE INTO definitions(run,value) VALUES(?,?)", run.toString(), clean(value));
+    }
+
+    // Interleave clarifications and explicit changes by turn. A failed turn cannot
+    // replace a confirmed meaning. Saved executions can clarify only for themselves.
+    private String meanings(UUID chat, long through, UUID current) {
+        return String.join("\n", db.queryForList("""
+            WITH facts AS (
+                SELECT run, 0 AS kind, rowid AS seq, prompt || ' → ' || reply AS fact
+                  FROM clarifications WHERE reply IS NOT NULL
+                UNION ALL
+                SELECT run, 1, rowid, 'Standing definition: ' || value FROM definitions
+            )
+            SELECT fact FROM facts JOIN runs r ON r.id=facts.run
+            WHERE (r.chat=? AND r.saved IS NULL AND r.status='COMPLETED' AND r.rowid<=?) OR r.id=?
+            ORDER BY r.rowid,kind,seq
+            """, String.class, chat == null ? null : chat.toString(), through,
+            current == null ? null : current.toString()));
+    }
+
+    // Called inside the save transaction. The UI identifies a specific historical
+    // turn. A text-only API save is a new question in the chat's current context.
+    void capture(RunStore.Question q, UUID source) {
+        String chat = q.chatId().toString();
+        long through = Long.MAX_VALUE;
+        if (source != null) {
+            var match = db.queryForList("""
+                SELECT rowid FROM runs WHERE id=? AND chat=? AND question=?
+                AND status='COMPLETED' AND saved IS NULL
+                """, Long.class, source.toString(), chat, q.text());
+            if (match.isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "Invalid source turn");
+            through = match.getFirst();
+        }
+        var prompts = new ArrayList<>(db.queryForList("""
+            SELECT question FROM runs WHERE chat=? AND status='COMPLETED' AND saved IS NULL
+            AND rowid<? ORDER BY rowid DESC LIMIT 5
+            """, String.class, chat, through));
+        if (source == null && !prompts.isEmpty() && prompts.getFirst().equals(q.text())) prompts.removeFirst();
+        // Preserve referents, never stale results, tool output or a prior assistant answer.
+        var references = prompts.stream().limit(4).map(Memory::preview).toList().reversed();
+        String id = q.id().toString();
+        db.update("INSERT INTO saved_context VALUES(?,?)", id, meanings(q.chatId(), through, null));
+        db.update("INSERT INTO saved_origins VALUES(?,?,?)", id,
+            source == null ? null : source.toString(), String.join("\n", references));
     }
 
     String context(Run run) {
-        if (run.savedQuestionId()==null) return meanings(run.chatId(),run.id());
-        var saved = db.queryForList("SELECT meanings FROM saved_context WHERE saved=?",String.class,
-            run.savedQuestionId().toString());
-        return String.join("\n",saved)+"\n"+meanings(null,run.id());
+        if (run.savedQuestionId()==null) return meanings(run.chatId(), Long.MAX_VALUE, run.id());
+        String id = run.savedQuestionId().toString();
+        String saved = String.join("\n", db.queryForList(
+            "SELECT meanings FROM saved_context WHERE saved=?", String.class, id));
+        var references = db.queryForList("SELECT requests FROM saved_origins WHERE saved=?", String.class, id);
+        return saved+"\n"+meanings(null,0,run.id())+
+            (references.isEmpty() || references.getFirst().isBlank() ? "" :
+                "\nEarlier user requests for resolving references only (oldest first):\n"+references.getFirst());
     }
 
     String dataset(UUID chat) {

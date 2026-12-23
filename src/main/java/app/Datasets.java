@@ -38,7 +38,14 @@ final class Datasets {
 
     @GetMapping("/bindings")
     List<Binding> bindings() {
-        return store.db.query("SELECT * FROM bindings", (r,i) ->
+        // Older support chats predate the upload registry. Resolve them on the server
+        // so an incomplete browser cache never needs to guess ownership.
+        return store.db.query("""
+            SELECT chat,dataset FROM bindings
+            UNION ALL
+            SELECT chat,'support' FROM (SELECT chat FROM runs UNION SELECT chat FROM questions) AS history
+            WHERE NOT EXISTS (SELECT 1 FROM bindings b WHERE b.chat=history.chat)
+            """, (r,i) ->
             new Binding(UUID.fromString(r.getString(1)),r.getString(2)));
     }
 
