@@ -106,6 +106,8 @@ export function script(lab) {
         );
       return text("Together they account for 105 of the 150 total misses (70%).");
     }
+    if (q === "Clarify inline" && !m.includes("Choose (a)"))
+      return result(tool("ask_user", { question: "Which criterion should I use? (a) Most runs scored as a batter, (b) Most wickets taken as a bowler, (c) Most match awards, or (d) a combined batting and bowling impact score?" }));
     if (q === "Clarify" && !m.includes("Use the human reply"))
       return result(tool("ask_user", { question: clarification }));
     if (!done) {

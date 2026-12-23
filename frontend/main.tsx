@@ -83,6 +83,23 @@ type Snapshot = {
 };
 const active = (r: Run) =>
   ["RUNNING", "WAITING_FOR_USER", "QUEUED"].includes(r.status);
+
+// Markdown treats "(a) ... (b) ..." as prose. Only split a clear sequence
+// after a question or list introduction. Leave existing Markdown untouched.
+function inlineChoices(prompt: string) {
+  if (/[\r\n\x60]/.test(prompt)) return;
+  const parts = prompt.split(/\s+(?=\([a-z]\)\s)/i);
+  const intro = parts.shift()!;
+  if (parts.length < 2 || !/[?:]$/.test(intro)) return;
+  if (!parts.every((part, i) => part.toLowerCase().startsWith("(" + String.fromCharCode(97 + i) + ") ")))
+    return;
+  const items = parts.map((part, i) => {
+    const text = i === parts.length - 1 ? part : part.replace(/[,;]?(?:\s+or)?$/i, "");
+    return "- **" + text.slice(0, 3) + "**" + text.slice(3);
+  });
+  return intro + "\n\n" + items.join("\n");
+}
+
 function Result({
   item,
   save,
@@ -97,6 +114,7 @@ function Result({
     [reply, type] = useState("");
   const r = snap?.run ?? item;
   const message = r.answer || (!r.error && snap?.pending?.question);
+  const choices = !r.answer && message && inlineChoices(message);
   useEffect(() => {
     let alive = true;
     if (!active(item)) {
@@ -148,13 +166,13 @@ function Result({
         {r.status.toLowerCase().replaceAll("_", " ")}
       </small>
       {message ? (
-        <div className={r.answer ? "answer" : "clarification"}>
+        <div className={r.answer ? "answer" : choices ? "clarification choices" : "clarification"}>
           <Markdown
             remarkPlugins={[gfm]}
             skipHtml
             components={{ img: () => null }}
           >
-            {message}
+            {choices || message}
           </Markdown>
         </div>
       ) : (

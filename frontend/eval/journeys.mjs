@@ -149,6 +149,17 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   );
   c.check("All steps visible once", (await a.locator(".step").count()) === s.trace.length);
   await ready(p);
+  const inline = await ask(p, "Clarify inline");
+  await p.getByLabel("Clarification").waitFor();
+  const labels = active(p).locator(".clarification ul > li");
+  c.check("Inline options keep their original labels",
+    (await labels.locator("strong").allTextContents()).join("") === "(a)(b)(c)(d)" &&
+    (await labels.nth(2).innerText()).endsWith("match awards") &&
+    (await lab.snap(inline.id)).pending.question.includes("awards, or (d)"));
+  await shot(p, "inline-choices");
+  await p.getByLabel("Clarification").fill("Choose (a)");
+  await p.getByText("Reply", { exact: true }).click();
+  await ready(p);
 }
 async function U3({ p, c, lab, ask, controls, store, ready, open, input, enter, expectHttp }) {
   const first = await ask(p, "Initial");

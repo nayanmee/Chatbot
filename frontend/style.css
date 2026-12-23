@@ -285,6 +285,20 @@ article {
 .clarification li + li {
   margin-top: 0.35em;
 }
+.clarification.choices ul {
+  list-style: none;
+  padding-inline-start: 0;
+}
+.clarification.choices li {
+  padding-inline-start: 2em;
+  text-indent: -2em;
+}
+.clarification.choices strong:first-child {
+  display: inline-block;
+  width: 1.75em;
+  text-indent: 0;
+  color: #14674e;
+}
 .clarification > :last-child {
   margin-bottom: 0;
 }
