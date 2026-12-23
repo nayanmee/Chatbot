@@ -1,10 +1,10 @@
-# Data chat · integration slice
+# Fieldnote · data chat
 
-Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streamable HTTP → read-only SQLite. This command-line smoke test uses a local synthetic fixture. It does not start the planned web app.
+Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
 
 ## Setup
 
-Use JDK 21 or newer, Maven 3.9+, Python 3.13 and curl. From the repository root:
+Use Node 22+, JDK 21 or newer, Maven 3.9+, Python 3.13 and curl. From the repository root:
 
 ```sh
 python3.13 -m venv .venv
@@ -43,8 +43,10 @@ mvn -Dtest=RunsTest#fiveDistinctRequestsAcrossBothClients test
 To try the live run service locally, activate the Python environment above. Set SARVAM_API_KEY privately. Run these commands in the same shell:
 
 ```sh
+(cd frontend && npm ci && npm run build)
+python demo/ecommerce.py
 mvn -q compile dependency:build-classpath -Dmdep.outputFile=target/cp
-export DATASET_ROOT="$PWD/target/fixtures"
+export DATASET_ROOT="$PWD/data/datasets"
 mkdir -p "$DATASET_ROOT"
 python demo/support.py seed "$DATASET_ROOT/support.db"
 export MCP_TOKEN=$(python -c 'import secrets; print(secrets.token_hex(32))')
@@ -54,6 +56,12 @@ java -cp "target/classes:$(cat target/cp)" app.Application
 # After stopping Java with Ctrl-C
 kill "$MCP_PID"
 ```
+
+Open http://127.0.0.1:8080. Start with Customer support, then choose Upload SQLite and select `target/ecommerce.db`. Upload one standalone SQLite file with ordinary tables, at most 32 MB and 500 columns. Each new chat stays bound to its selected dataset. Saved questions have a play button and a copy-ID action. Keep the dataset directory and runs.db together across restarts.
+
+Try “For each product category show total revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200. To append support misses in the web app run `python demo/support.py batch data/datasets/support.db`.
+
+With Chrome installed and the app running, `(cd frontend && node verify.mjs)` runs a paid browser check. It creates real local chat history, a saved question and a second dataset. Use a fresh demo setup.
 
 From a second terminal, save a question and run it. Each new request UUID can consume credits.
 

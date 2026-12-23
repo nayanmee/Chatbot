@@ -41,3 +41,9 @@ These tests check fixture values and reference SQL. Model-generated SQL still ne
 - Restart → repeat with saved precision. Counts and averages matched SQLite. Prior answer preserved. The instruction change cannot guarantee future SQL correctness.
 - Live CLI → receive SSE prompt, reply on stdin, finish same run. Orders fastest at 159.8 seconds after demo batch.
 - Offline → restart and compare trace, reject duplicate reply, run another chat with cap one during pause, force compaction, check saved meanings and updated formatting.
+
+## Browser checks
+
+- Chrome → support SLA, inspect execution details, save, upload e-commerce fixture, inspect schema, calculate paid revenue, reload and return to the saved support history.
+- Fresh Returns 240/300 (80%). Separate post-batch fixture 240/320 (75%). Paid category totals matched SQLite (Audio 2500 INR, Books 1200 INR).
+- Mobile viewport 390 × 844 → invalid upload rejected and a saved rerun created a second entry.

@@ -63,7 +63,7 @@ final class ChatAgent {
         if (!env.matchesProfiles("offline")) {
             var params = StreamableHttpServerParameters.builder()
                 .url(env.getProperty("MCP_URL","http://127.0.0.1:8787/mcp"))
-                .headers(Map.of("X-Dataset-ID","support","X-Service-Token",env.getRequiredProperty("MCP_TOKEN"))).build();
+                .headers(Map.of("X-Dataset-ID",memory.dataset(run.chatId()),"X-Service-Token",env.getRequiredProperty("MCP_TOKEN"))).build();
             tools.add(new McpToolset(params));
         }
         var agent = LlmAgent.builder().name("data_chat").model(model.traced(memory,run.id(),"MODEL"))

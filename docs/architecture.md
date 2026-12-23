@@ -217,8 +217,8 @@ See [trade-offs](tradeoffs.md) for the lost UUID case.
 
 ## Frontend and packaging
 
-- React + TypeScript + Vite. Tailwind CSS and shadcn/ui for chat and controls.
-- React Markdown + GFM for answers and tables. Recharts for timing and token metrics.
+- React + TypeScript + Vite. Plain CSS and Lucide icons for chat and controls.
+- React Markdown + GFM for answers and tables. Inline timing bars and token counts in execution details.
 - TanStack Query for snapshots. Native EventSource for live updates.
 - Build assets into Spring Boot. Browser uses one origin for UI, REST and SSE.
 - Compose runs two services. Only the backend is published to the host. Python MCP stays internal.

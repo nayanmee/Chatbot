@@ -124,6 +124,11 @@ final class Memory {
         return String.join("\n",saved)+"\n"+meanings(null,run.id());
     }
 
+    String dataset(UUID chat) {
+        return db.queryForList("SELECT dataset FROM bindings WHERE chat=?", String.class, chat.toString())
+            .stream().findFirst().orElse("support");
+    }
+
     void remember(UUID chat, String name, String value) {
         db.update("INSERT OR REPLACE INTO preferences VALUES(?,?,?)",chat.toString(),name,preview(value));
     }

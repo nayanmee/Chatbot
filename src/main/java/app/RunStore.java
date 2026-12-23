@@ -27,7 +27,7 @@ final class RunStore {
         }
     }
     record Accepted(Run run, boolean fresh) {}
-    private final JdbcTemplate db;
+    final JdbcTemplate db;
     final Memory memory;
     private final TransactionTemplate transaction;
 
@@ -37,6 +37,9 @@ final class RunStore {
         db = new JdbcTemplate(source);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         db.execute("PRAGMA journal_mode=WAL");
+        db.execute("CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,name TEXT NOT NULL)");
+        db.execute("INSERT OR IGNORE INTO datasets VALUES('support','Customer support')");
+        db.execute("CREATE TABLE IF NOT EXISTS bindings(chat TEXT PRIMARY KEY,dataset TEXT NOT NULL)");
         memory = new Memory(db,transaction);
         db.execute("""
             CREATE TABLE IF NOT EXISTS questions(
