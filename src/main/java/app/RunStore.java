@@ -28,6 +28,7 @@ final class RunStore {
     }
     record Accepted(Run run, boolean fresh) {}
     private final JdbcTemplate db;
+    final Memory memory;
     private final TransactionTemplate transaction;
 
     RunStore(String path) {
@@ -36,6 +37,7 @@ final class RunStore {
         db = new JdbcTemplate(source);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         db.execute("PRAGMA journal_mode=WAL");
+        memory = new Memory(db,transaction);
         db.execute("""
             CREATE TABLE IF NOT EXISTS questions(
               id TEXT PRIMARY KEY, chat TEXT NOT NULL, question TEXT NOT NULL)
@@ -62,8 +64,11 @@ final class RunStore {
 
     Question save(UUID chat, String text) {
         if (chat == null || text == null || text.isBlank()) throw new ResponseStatusException(BAD_REQUEST);
-        var q = new Question(UUID.randomUUID(), chat, text);
-        db.update("INSERT INTO questions VALUES(?,?,?)", q.id().toString(), chat.toString(), text);
+        var q = new Question(UUID.randomUUID(), chat, Memory.clean(text));
+        transaction.executeWithoutResult(t -> {
+            db.update("INSERT INTO questions VALUES(?,?,?)", q.id().toString(), chat.toString(), q.text());
+            db.update("INSERT INTO saved_context VALUES(?,?)",q.id().toString(),memory.meanings(chat,null));
+        });
         return q;
     }
 
@@ -79,7 +84,7 @@ final class RunStore {
         var saved = req.savedQuestionId();
         if (saved != null && (req.chatId() != null || req.question() != null))
             throw new ResponseStatusException(BAD_REQUEST);
-        var q = saved == null ? new Question(null, req.chatId(), req.question()) : question(saved);
+        var q = saved == null ? new Question(null, req.chatId(), Memory.clean(req.question())) : question(saved);
         if (q.chatId() == null || q.text() == null || q.text().isBlank())
             throw new ResponseStatusException(BAD_REQUEST);
         // First transactional statement acquires the SQLite writer lock. Check the
@@ -114,6 +119,19 @@ final class RunStore {
             r.getString("finished"), r.getString("answer"), r.getString("error"));
     }
 
+    Memory.Chat chat(UUID id) {
+        return new Memory.Chat(id, memory.preferences(id), db.query(
+            "SELECT * FROM runs WHERE chat=? ORDER BY rowid", RunStore::map, id.toString()),memory.summary(id));
+    }
+
+    Memory.Snapshot snapshot(UUID id) {
+        return transaction.execute(t -> {
+            var run = get(id);
+            return new Memory.Snapshot(run, memory.trace(id),
+                run.status().equals("WAITING_FOR_USER") ? memory.pending(id) : null);
+        });
+    }
+
     List<Run> history() {
         return db.query("SELECT * FROM runs ORDER BY rowid DESC", RunStore::map);
     }
@@ -124,7 +142,7 @@ final class RunStore {
     }
 
     boolean start(UUID id) {
-        return db.update("UPDATE runs SET status='RUNNING', started=? WHERE id=? AND status='QUEUED'",
+        return db.update("UPDATE runs SET status='RUNNING', started=coalesce(started,?) WHERE id=? AND status='QUEUED'",
             now(), id.toString()) == 1;
     }
 

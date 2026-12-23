@@ -32,10 +32,44 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
+        return invoke(request, null, null, "MODEL");
+    }
+
+    BaseLlm traced(Memory memory, java.util.UUID run, String kind) {
+        return new BaseLlm(model()) {
+            @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
+                return invoke(request, memory, run, kind);
+            }
+            @Override public BaseLlmConnection connect(LlmRequest request) {
+                return SarvamModel.this.connect(request);
+            }
+        };
+    }
+
+    private Flowable<LlmResponse> invoke(LlmRequest request, Memory memory, java.util.UUID run, String kind) {
+        long waiting = memory == null ? 0 : memory.begin(run, "WAIT", "model permit", "");
         // Eager cleanup releases before downstream agents schedule another call.
         return io.reactivex.rxjava3.core.Single.using(
             () -> { permits.acquire(); return permits; },
-            lock -> client.complete(request.toBuilder().model(model()).build(), false).singleOrError(),
+            lock -> {
+                if (memory != null) memory.end(waiting, "COMPLETED", "");
+                long span = memory == null ? 0 : memory.begin(run, kind, model(),
+                    request.contents().stream().map(c -> c.role().orElse("message")+": "+
+                        ChatAgent.visible(c)).collect(java.util.stream.Collectors.joining("\n")));
+                return client.complete(request.toBuilder().model(model()).build(), false).singleOrError()
+                    .doOnSuccess(response -> {
+                        if (memory == null) return;
+                        String tokens = response.usageMetadata().flatMap(u -> u.totalTokenCount())
+                            .map(n -> n+" tokens · ").orElse("");
+                        String output = response.content().map(c -> {
+                            var tools = c.parts().orElse(java.util.List.of()).stream()
+                                .flatMap(p -> p.functionCall().stream())
+                                .map(f -> f.name().orElse("tool")).toList();
+                            return tools.isEmpty() ? ChatAgent.visible(c) : "Requested "+tools;
+                        }).orElse("");
+                        memory.end(span,"COMPLETED",tokens+output);
+                    });
+            },
             Semaphore::release, true).subscribeOn(waits).toFlowable();
     }
 

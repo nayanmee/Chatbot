@@ -30,16 +30,21 @@ class RunsTest {
     final BlockingQueue<CompletableFuture<String>> entered = new LinkedBlockingQueue<>();
     final AtomicInteger active = new AtomicInteger(), peak = new AtomicInteger(), calls = new AtomicInteger();
 
+    final BlockingQueue<String> contexts = new LinkedBlockingQueue<>();
+    final Queue<Part> scripted = new ConcurrentLinkedQueue<>();
+
     // Independently count at the actual transport seam, below the production semaphore.
     final ChatCompletionsClient fake = (request, stream) -> Flowable.fromCallable(() -> {
+        contexts.add(request.contents().toString());
         calls.incrementAndGet();
         peak.accumulateAndGet(active.incrementAndGet(), Math::max);
         var gate = new CompletableFuture<String>();
         entered.add(gate);
         try {
             String text = gate.get(20, SECONDS);
+            Part scriptedPart = scripted.poll();
             return LlmResponse.builder().content(Content.builder().role("model")
-                .parts(List.of(Part.fromText(text))).build()).build();
+                .parts(List.of(scriptedPart == null ? Part.fromText(text) : scriptedPart)).build()).build();
         } finally {
             active.decrementAndGet();
         }
@@ -48,7 +53,7 @@ class RunsTest {
     void boot(int cap) {
         server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(Application.class)
             .profiles("offline").initializers(ctx -> ctx.getBeanFactory().registerSingleton("fake", fake))
-            .run("--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",
+            .run("--COMPACT_TOKENS=40","--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",
                  "--logging.level.root=WARN","--RUN_DB=" + dir.resolve("history.db"), "--MODEL_LIMIT=" + cap);
         runs = URI.create("http://127.0.0.1:" + server.getWebServer().getPort() + "/api/runs");
     }
@@ -210,5 +215,118 @@ class RunsTest {
             assertEquals("INTERRUPTED", get("/" + run.id()).get("status").asText());
         }
         assertEquals(0, calls.get());
+    }
+    private void tool(String name, Map<String,Object> args) {
+        scripted.add(Part.builder().functionCall(com.google.genai.types.FunctionCall.builder()
+            .name(name).id(UUID.randomUUID().toString()).args(args).build()).build());
+    }
+
+    private UUID turn(UUID chat, String question) throws Exception {
+        var req = new RunStore.Request(UUID.randomUUID(), chat, question, null, RunStore.Source.WEB);
+        return UUID.fromString(post(runs,req,202).get("id").asText());
+    }
+
+    @Test void clarificationAndSessionSurviveReconnect() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"Response time?");
+        var initial = nextCall();
+        var events = HttpRequest.newBuilder(URI.create(runs+"/"+id+"/events"))
+            .header("Accept","text/event-stream").GET().build();
+        try (var stream = client.send(events,HttpResponse.BodyHandlers.ofLines()).body()) {
+            var first = stream.filter(line -> line.startsWith("data:")).findFirst().orElseThrow();
+            assertTrue(first.contains("MODEL"));
+            assertTrue(first.contains("RUNNING"));
+        }
+        tool("ask_user",Map.of("question","Human or bot?"));
+        initial.complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var snap = get("/"+id+"/snapshot");
+        var call = snap.at("/pending/callId").asText();
+        assertEquals("Human or bot?",snap.at("/pending/question").asText());
+        post(runs, new RunStore.Request(UUID.randomUUID(),chat,"busy",null,RunStore.Source.WEB),409);
+        var other = turn(UUID.randomUUID(),"Independent");
+        nextCall().complete("Independent reply");
+        await(other,"COMPLETED");
+        var reply = URI.create(runs+"/"+id+"/reply");
+        post(reply,Map.of("callId","wrong","answer","bot"),409);
+        var input = Map.of("callId",call,"answer","Human only");
+        post(reply,input,202);
+        post(reply,input,409);
+        tool("save_preference",Map.of("key","format","value","compact tables"));
+        nextCall().complete("save");
+        nextCall().complete("Answer one");
+        await(id,"COMPLETED");
+        assertTrue(contexts.stream().anyMatch(text -> text.contains("Human only")));
+        var before = get("/"+id+"/snapshot");
+        assertFalse(before.hasNonNull("pending"));
+        for (var span : before.get("trace")) assertEquals("COMPLETED",span.get("status").asText());
+        server.close();
+        boot(1);
+        assertEquals(before,get("/"+id+"/snapshot"));
+        contexts.clear();
+        var follow = turn(chat,"And last week?");
+        nextCall().complete("Answer two");
+        await(follow,"COMPLETED");
+        String context = contexts.remove();
+        for (var text : List.of("Answer one","Human only","compact tables","And last week?"))
+            assertTrue(context.contains(text),context);
+        assertFalse(context.contains("Independent reply"));
+        var history = json.readTree(client.send(HttpRequest.newBuilder(runs.resolve("chats/"+chat)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
+        assertEquals(2,history.path("turns").size());
+    }
+
+    @Test void secretsNeverReachTrace() {
+        assertFalse(Memory.clean("Authorization: Bearer exampleToken").contains("exampleToken"));
+        assertFalse(Memory.clean("payload sk_synthetic_credential").contains("synthetic"));
+    }
+
+    @Test void compactionKeepsOriginalHistoryAndRecentTurns() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        for (int i=0;i<3;i++) {
+            var turn = turn(chat,"Long historical question about a particular time window "+i);
+            nextCall().complete("answer "+i);
+            await(turn,"COMPLETED");
+        }
+        contexts.clear();
+        var id = turn(chat,"Follow-up");
+        nextCall().complete("summary of oldest");
+        nextCall().complete("final");
+        await(id,"COMPLETED");
+        assertTrue(contexts.remove().contains("answer 0"));
+        String current = contexts.remove();
+        assertTrue(current.contains("summary of oldest"));
+        assertTrue(current.contains("answer 1"));
+        assertFalse(current.contains("answer 0"));
+        assertEquals(4,get("").size());
+        assertTrue(get("/"+id+"/snapshot").toString().contains("COMPACTION"));
+    }
+
+    @Test void savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers() throws Exception {
+        boot(1);
+        var chat = UUID.randomUUID();
+        var id = turn(chat,"Average time?");
+        tool("ask_user",Map.of("question","Which field?"));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        String call = get("/"+id+"/snapshot").at("/pending/callId").asText();
+        post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","human replies"),202);
+        nextCall().complete("obsolete value");
+        await(id,"COMPLETED");
+        var saved = post(runs.resolve("questions"),Map.of("chatId",chat,"question","Average time?"),200);
+        var pref = turn(chat,"Always give me a table");
+        tool("save_preference",Map.of("key","format","value","table format"));
+        nextCall().complete("save");
+        nextCall().complete("saved");
+        await(pref,"COMPLETED");
+        contexts.clear();
+        var rerun = RunQuestion.submit(runs,UUID.fromString(saved.get("id").asText()),UUID.randomUUID());
+        nextCall().complete("fresh");
+        await(rerun,"COMPLETED");
+        String actual = contexts.remove();
+        assertTrue(actual.contains("human replies"));
+        assertTrue(actual.contains("table format"));
+        assertFalse(actual.contains("obsolete value"));
     }
 }

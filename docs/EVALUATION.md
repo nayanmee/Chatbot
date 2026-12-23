@@ -34,3 +34,10 @@ These tests check fixture values and reference SQL. Model-generated SQL still ne
 - Ten simultaneous duplicate submissions → same ID and one provider invocation. Recover by key after restart. Changed payload rejected. Fresh key produces independent result.
 - Limit one → provider error frees capacity. Busy interactive turn returns active ID.
 - Simulated abandoned queued and running rows → startup marks interrupted, zero automatic provider calls.
+
+## Memory and streaming checks
+
+- Live HTTP → pause on bot vs human, disconnect, reply with human and a precision preference. First answer had correct averages but mislabeled total rows as answered rows. Tightened counting instructions.
+- Restart → repeat with saved precision. Counts and averages matched SQLite. Prior answer preserved. The instruction change cannot guarantee future SQL correctness.
+- Live CLI → receive SSE prompt, reply on stdin, finish same run. Orders fastest at 159.8 seconds after demo batch.
+- Offline → restart and compare trace, reject duplicate reply, run another chat with cap one during pause, force compaction, check saved meanings and updated formatting.

@@ -67,6 +67,30 @@ curl -sS http://127.0.0.1:8080/api/runs
 
 - POST /api/runs accepts requestId, source (WEB or CLI) and either savedQuestionId or chatId + question. All IDs are UUIDs.
 - New submission → 202. Retry → 200 with original run. Conflicting payload or busy interactive chat → 409.
-- GET /api/runs/{id} retrieves current status. The interim CLI polls this endpoint.
+- GET /api/runs/{id} retrieves current status. The CLI subscribes to the SSE snapshot stream and accepts clarification replies from stdin.
 - RUN_DB defaults to runs.db. Use one backend instance per DB. Startup interrupts unfinished work without replaying paid calls.
-- MODEL_LIMIT defaults to 2 shared permits. Each agent currently runs against support.db with a fresh ADK session. Only questions and runs persist in this slice.
+- MODEL_LIMIT defaults to 2 shared permits. The dataset is currently support.db. Interactive sessions restore chat-scoped history and preferences from SQLite.
+
+## Chat memory and live traces
+
+Use the service above. Submit a turn with a fresh request UUID and keep the same chat ID for follow-ups.
+
+```sh
+curl -sS http://127.0.0.1:8080/api/runs -H 'Content-Type: application/json' \
+  -d '{"chatId":"ca072db8-dd46-42fa-b9b4-29c9f8598614","source":"WEB","requestId":"5cb866d7-e7ff-48b8-bcc4-6ab2ce4c2b17","question":"What is the average response time by queue? Clarify which field to use first."}'
+# Replace RUN_ID with the returned id
+curl -N http://127.0.0.1:8080/api/runs/RUN_ID/events
+```
+
+- Each SSE event named snapshot replaces the prior view. It includes run, trace and pending. A reconnect receives the current full snapshot. Closing the stream leaves execution running.
+- GET /api/runs/{id}/snapshot also returns the persisted timeline after completion or restart. Times on trace entries are Unix milliseconds.
+- For WAITING_FOR_USER, use pending.callId and a nonempty reply. The backend rejects a stale or duplicate reply with 409. The original run ID stays unchanged.
+- GET /api/chats/{id} returns history, summary and preferences. Completed interactive messages inform later turns. Saved runs reuse confirmed meanings captured at save time and current chat formatting defaults.
+- COMPACT_TOKENS defaults to 8000 estimated tokens (four characters per token). Older turns are summarized before the next request, keeping the latest two intact and full history on disk.
+
+```sh
+curl -sS http://127.0.0.1:8080/api/runs/RUN_ID/reply -H 'Content-Type: application/json' \
+  -d '{"callId":"CALL_ID","answer":"First human reply. Exclude unanswered conversations."}'
+```
+
+The service is for trusted local use. History includes question text and sampled tool outputs. Keep the SQLite files private.
