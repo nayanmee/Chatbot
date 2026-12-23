@@ -62,6 +62,8 @@ const java = {
 };
 const python = {
   S1: [
+    "test_requires_dataset_table_read",
+    "test_dataset_read_forms",
     "test_denied_queries_leave_dataset_unchanged",
     "test_sql_tool_advertises_enforced_limits",
     "test_sql_timeout_is_request_scoped",

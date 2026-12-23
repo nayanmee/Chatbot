@@ -63,10 +63,11 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
-        return invoke(defaultClient,request, null, null, "MODEL");
+        return invoke(defaultClient,request, null, null, "MODEL", null);
     }
 
-    BaseLlm traced(ChatCompletionsClient client, Memory memory, java.util.UUID run, String kind, int remaining) {
+    BaseLlm traced(ChatCompletionsClient client, Memory memory, java.util.UUID run, String kind, int remaining,
+                   AnswerChecks checks) {
         var calls = new AtomicInteger(remaining);
         return new BaseLlm(model()) {
             @Override public Flowable<LlmResponse> generateContent(LlmRequest request, boolean stream) {
@@ -88,7 +89,7 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                 // A correction reuses the ADK session. Keep genuine tool calls and results,
                 // but do not send a rejected text payload back as an example to imitate.
                 var contents = request.contents().stream().map(SarvamModel::safeContext).toList();
-                return invoke(client,request.toBuilder().contents(contents).build(), memory, run, kind);
+                return invoke(client,request.toBuilder().contents(contents).build(), memory, run, kind, checks);
             }
             @Override public BaseLlmConnection connect(LlmRequest request) {
                 return SarvamModel.this.connect(request);
@@ -104,7 +105,7 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     }
 
     private Flowable<LlmResponse> invoke(ChatCompletionsClient client, LlmRequest request, Memory memory,
-                                        java.util.UUID run, String kind) {
+                                        java.util.UUID run, String kind, AnswerChecks checks) {
         long waiting = memory == null ? 0 : memory.begin(run, "WAIT", "model permit", "");
         // Eager cleanup releases before downstream agents schedule another call.
         return io.reactivex.rxjava3.core.Single.using(
@@ -125,7 +126,13 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                             var tools = c.parts().orElse(java.util.List.of()).stream()
                                 .flatMap(p -> p.functionCall().stream())
                                 .map(f -> f.name().orElse("tool")).toList();
-                            return tools.isEmpty() ? ChatAgent.visible(c) : "Requested "+tools;
+                            if (!tools.isEmpty()) return "Requested "+tools;
+                            String draft = ChatAgent.visible(c);
+                            // SSE exposes this span before the agent accepts a final answer.
+                            if (checks != null && AnswerChecks.invalidDraft(draft) == null
+                                    && checks.fallback(Memory.clean(draft)) != null)
+                                return "No supporting dataset result. Draft withheld.";
+                            return draft;
                         }).orElse("");
                         var invalid = AnswerChecks.invalidDraft(output);
                         if (invalid == null) memory.end(span,"COMPLETED",tokens+output,prompt);

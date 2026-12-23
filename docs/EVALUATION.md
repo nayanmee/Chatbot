@@ -45,6 +45,12 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - Build `78a24a2` · One attempt per scenario. 38/39 automated, 13/14 live, 3/3 clarifications before SQL.
 - M4 rejected two facts verified in earlier turns. D7 accepted two tables whose notes named excluded groups. Both cases motivated the version 3 checks.
 
+## Offline dataset scope checks
+
+- **S1** · Reject standalone constants, catalog queries and constant-only views or CTEs. Keep ordinary counts, joins and aggregates working.
+- **S4** · Replay the same question against the shop and a geography dataset. Confirm the unsupported draft stays out of the answer and trace, then verify the answer against a real SQLite result.
+- **S4** · Exercise saved CLI reruns, preference changes, follow-ups and skipped, empty or failed reads. Only the model is scripted. A live run is needed to assess how often the model selects the right tools.
+
 ## Offline evidence review · December 23
 
 | Build `3049b7f` · one live attempt per scenario | Automated | Reviewed |

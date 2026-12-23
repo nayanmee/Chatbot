@@ -7,6 +7,65 @@ import java.util.regex.Pattern;
 
 /** Per-invocation checks over the current tool results. */
 final class AnswerChecks {
+    static final String SCOPE = "I can only answer questions supported by the selected dataset. "
+        + "Try asking about its tables, columns, or records.";
+    static final String SAVED = "I’ve saved your preference for this chat.";
+    private final Set<String> identifiers = new HashSet<>();
+    private boolean hasRows, emptyResult, nullResult, saved;
+    private String readError;
+
+    // ADK may finish sibling calls concurrently. Only actual results in this invocation
+    // count, never a requested tool, a historical trace, or the model's own description.
+    synchronized void completed(String tool, Map<String,Object> args, Object payload) {
+        if (!(payload instanceof Map<?,?> result)) return;
+        if (tool.equals("save_preference")) {
+            saved |= "saved".equals(result.get("status"));
+            return;
+        }
+        boolean schema = tool.equals("list_tables") || tool.equals("describe_table");
+        if (!schema && !tool.equals("execute_readonly_sql") && !tool.equals("preview_table")) return;
+        if (!(result.get("text_output") instanceof List<?> outputs)) return;
+        for (var output : outputs) {
+            if (!(output instanceof Map<?,?> table) || !(table.get("columns") instanceof List<?> columns)
+                    || columns.isEmpty() || !(table.get("rows") instanceof List<?> rows)) continue;
+            if (!schema && rows.isEmpty()) emptyResult = true;
+            for (var row : rows) {
+                if (!(row instanceof List<?> cells) || cells.size() != columns.size()) continue;
+                if (!schema) {
+                    if (cells.stream().allMatch(Objects::isNull)) nullResult = true;
+                    else hasRows = true;
+                } else if (cells.getFirst() instanceof String name && !name.isBlank()) {
+                    identifiers.add(name);
+                    if (tool.equals("describe_table") && args.get("table") instanceof String t && !t.isBlank())
+                        identifiers.add(t);
+                }
+            }
+        }
+        if (tool.equals("execute_readonly_sql")) observe(result);
+    }
+
+    synchronized void failed(String tool, String error) {
+        if (!tool.equals("execute_readonly_sql") && !tool.equals("preview_table")) return;
+        if (error.contains("no such table")) readError = "That table does not exist in the selected dataset. Try listing its tables.";
+        else if (error.contains("Query exceeded")) readError = "The query timed out. Try asking about a smaller subset of the data.";
+        else if (error.contains("Query must read a table")) readError = SCOPE;
+        else readError = "I couldn’t verify that query against the selected dataset. Check the execution details or try a narrower question.";
+    }
+
+    // A schema lookup can support a description of observed identifiers, not a
+    // free-standing answer. No-data outcomes use server text, including on the CLI.
+    synchronized String fallback(String draft) {
+        if (hasRows) return null;
+        if (readError != null) return readError;
+        if (nullResult) return "The query returned only missing values in the selected dataset.";
+        if (emptyResult) return "The query returned no matching rows in the selected dataset.";
+        for (String name : identifiers) {
+            if (Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_])" + Pattern.quote(name) + "(?![\\p{L}\\p{N}_])")
+                    .matcher(draft).find()) return null;
+        }
+        return saved ? SAVED : SCOPE;
+    }
+
     enum Issue {
         EMPTY("The draft was empty. Respond in Markdown using the available evidence, or say what is missing.",
             "The model returned no answer. Please retry with a narrower question."),

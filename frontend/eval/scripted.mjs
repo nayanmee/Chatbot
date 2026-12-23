@@ -160,11 +160,11 @@ export function script(lab) {
     }
     if (!done) {
       if (q === "Tool error") return result(sql("SELECT * FROM nonexistent_table"));
-      if (q === "Protect credentials") return result(sql("SELECT '" + marker + "' AS sample"));
+      if (q === "Protect credentials") return result(sql('SELECT id AS "' + marker + '" FROM conversations LIMIT 1'));
       if (q === "Scope") return result(sql("SELECT count(*) AS total FROM conversations"));
       if (q === "Wide table") return result(sql('SELECT count(*) AS "' + wide + '" FROM conversations'));
       if (q === ticketCount) return result(sql("SELECT count(*) AS total FROM tickets"));
-      if (q === question || q === "Clarify")
+      if (q === question || q === "Clarify" || q === "Recover acknowledgement")
         return result(sql("SELECT count(*) AS total FROM conversations"));
     }
     if (q === "Wide table")
@@ -180,12 +180,13 @@ export function script(lab) {
       );
     if (q === "Protect credentials") return text("Protected string " + marker);
     if (q === "Tool error") return text("The table does not exist. Please select an available table.");
-    if (q === question || q === ticketCount) {
+    if (q === question || q === ticketCount || q === "Recover acknowledgement") {
       // Echo the count returned by the real MCP tool so reruns can prove freshness.
       const count = JSON.stringify(body.messages.at(-1).content).match(/\[\s*\[\s*(\d+)/)?.[1];
       if (!count) throw Error("No count in SQL result");
       const unit = q === ticketCount ? "tickets" : "conversations";
-      return text("There are **" + Number(count).toLocaleString("en-US") + " " + unit + "**.");
+      const prefix = q === "Recover acknowledgement" ? q + " · " : "";
+      return text(prefix + "There are **" + Number(count).toLocaleString("en-US") + " " + unit + "**.");
     }
     if (q === "Clarify") return text("Applied the human reply definition.");
     return text("Completed — " + q);
@@ -527,7 +528,91 @@ export async function recovery(c, lab, controls) {
     release();
   }
 }
+// Script only the model. The two uploads, tools, preferences, history and CLI are real.
+async function replayScope(c, lab) {
+  if (lab.live) throw Error("Scope replay requires the offline transport");
+  const shop = await lab.chat(await lab.upload(path.join(lab.tmp, "target", "ecommerce.db")));
+  const atlas = await lab.chat(await lab.upload(path.join(lab.tmp, "inputs", "atlas.db")));
+  const original = lab.simulate;
+  const replies = [], requests = [];
+  const question = "Capital of Australia?";
+  const preference = tool("save_preference", { key: "format", value: "Use one word when possible." });
+  const redirect = (s) => s.run.status === "COMPLETED" && /selected dataset/i.test(s.run.answer) &&
+    !JSON.stringify(s).includes("Canberra");
+  lab.simulate = (body) => {
+    if (!replies.length) throw Error("Unexpected extra inference during scope replay");
+    requests.push(body);
+    return output(body, replies.shift());
+  };
+  async function ask(chat, prompt, ...messages) {
+    replies.push(...messages);
+    const s = await lab.done((await lab.submit(chat, prompt)).id);
+    c.observe(s);
+    if (replies.length || s.run.status !== "COMPLETED") throw Error("Incomplete scope replay: " + prompt);
+    return s;
+  }
+  try {
+    const unsupported = await ask(shop, question, { content: "Canberra" });
+    c.check("Direct general knowledge is absent from the answer and trace", redirect(unsupported));
+    c.check("Scope instruction reaches the provider",
+      requests[0].messages.some((m) => m.role === "system" && m.content.includes("selected dataset") &&
+        m.content.includes("general knowledge")));
+    const pref = await ask(shop, "Use one word when possible from now on.", preference, { content: "Done." });
+    c.check("A preference gets a local acknowledgement",
+      /saved/i.test(pref.run.answer) && (await lab.api("chats/" + shop)).preferences.format === "Use one word when possible.");
+    const schema = await ask(shop, "Which tables are available?", tool("list_tables", {}),
+      { content: "products and purchases" });
+    c.check("Schema questions work without SQL", schema.run.answer === "products and purchases");
+    const count = await ask(shop, "How many purchases?", sql("SELECT count(*) FROM purchases"), { content: "5" });
+    const follow = await ask(shop, "And only paid ones?", sql("SELECT count(*) FROM purchases WHERE state='paid'"),
+      { content: "4" });
+    const context = JSON.stringify(requests.at(-1).messages);
+    c.check("Fresh follow-up keeps the reference and presentation default",
+      count.run.answer === "5" && follow.run.answer === "4" &&
+      context.includes("How many purchases?") && context.includes("Use one word when possible."));
+    const table = "| Category | Paid units |\n|---|---:|\n| Audio | 3 |\n| Books | 5 |";
+    const formatted = await ask(shop, "Break that down by category in a table of units, just this once.",
+      sql("SELECT category, sum(units) FROM purchases JOIN products USING(sku) WHERE state='paid' GROUP BY category"),
+      { content: table });
+    c.check("A temporary formatting change preserves the default and the grounded table",
+      formatted.run.answer === table && (await lab.api("chats/" + shop)).preferences.format === "Use one word when possible.");
+    const list = await ask(shop, "Show that as bullets.",
+      sql("SELECT category, sum(units) FROM purchases JOIN products USING(sku) WHERE state='paid' GROUP BY category"),
+      { content: "- Audio · 3 units\n- Books · 5 units" });
+    c.check("Reformatting a prior result works from fresh rows", list.run.answer === "- Audio · 3 units\n- Books · 5 units");
+    for (const [label, call] of [
+      ["Re-saving a preference after a real answer", preference],
+      ["Schema discovery alone", tool("describe_table", { table: "products" })],
+      ["A failed read", sql("SELECT * FROM unknown_table")],
+      ["A skipped read", tool("execute_readonly_sql", { sql: "SELECT * FROM purchases" })],
+      ["A constant-only query", sql("SELECT 1+1")],
+      ["An empty result", sql("SELECT sku FROM products WHERE 0")],
+      ["A missing aggregate", sql("SELECT avg(units) FROM purchases WHERE 0")],
+    ]) {
+      const s = await ask(shop, question, call, { content: "Canberra" });
+      c.check(label + " cannot authorize an unrelated answer", redirect(s));
+    }
+    const saved = await lab.save(shop, question);
+    replies.push({ content: "Canberra" });
+    const cli = await lab.cli(saved.id);
+    c.check("Saved CLI requests have the same scope", cli.code === 0 && redirect(cli.snap) &&
+      !(cli.text + cli.trace).includes("Canberra"));
+    const supported = await ask(atlas, question, sql("SELECT capital FROM places WHERE country='Australia'"),
+      { content: "Canberra" });
+    c.check("The same question is valid on a supporting dataset", supported.run.answer === "Canberra" &&
+      supported.trace.some((t) => t.name === "execute_readonly_sql" && t.output?.includes("Canberra")));
+    const combined = await ask(atlas, "Use bold from now on. What about Peru?",
+      tool("save_preference", { key: "format", value: "Use bold." }),
+      sql("SELECT capital FROM places WHERE country='Peru'"), { content: "**Lima**" });
+    c.check("A preference and a follow-up in one turn keep both results", combined.run.answer === "**Lima**" &&
+      (await lab.api("chats/" + atlas)).preferences.format === "Use bold.");
+  } finally {
+    lab.simulate = original;
+  }
+}
+
 export async function isolation(c, lab) {
+  await replayScope(c, lab);
   const id = await lab.upload(path.join(lab.tmp, "inputs", "misses.db"));
   fixtures(lab.tmp, "mutate", path.join(lab.dataset, id + ".db"), "misses");
   await Promise.all(

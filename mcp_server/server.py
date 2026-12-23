@@ -18,13 +18,14 @@ QUERY_SECONDS = 20
 MAX_LIKE_BYTES = 256
 MAX_ROWS = 100
 MAX_RESULT_BYTES = 65_536
+TABLES_SQL = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
 Basis = Literal["specified", "confirmed", "unique"]
 INTENT = (
     "Choose a basis before reading rows: specified by the request, confirmed by an earlier user decision, "
     "or unique after schema inspection. If alternatives remain, call ask_user alone first."
 )
 SQL_DESCRIPTION = (
-    f"One read-only SQLite SELECT. {INTENT} At most {MAX_ROWS} rows and "
+    f"One read-only SQLite SELECT that reads a table from the selected dataset. {INTENT} At most {MAX_ROWS} rows and "
     f"{MAX_RESULT_BYTES} JSON bytes. Functions are limited to {' '.join(sorted(FUNCTIONS))}. "
     f"LIKE patterns up to {MAX_LIKE_BYTES} bytes. Use one scan for related requested measures. "
     "Avoid unnecessary joins and sorts."
@@ -59,15 +60,34 @@ server = DatasetServer("datasets", host="127.0.0.1", port=int(os.getenv("MCP_POR
                        stateless_http=True, json_response=True)
 
 
-def authorize(action, first, second, database, source):
-    if action == sqlite3.SQLITE_SELECT:
-        return sqlite3.SQLITE_OK
-    # COUNT(*) can emit an empty-column read without a database name.
-    if action == sqlite3.SQLITE_READ and (database == "main" or (database is None and second == "")):
-        return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_FUNCTION and (second or "").lower() in FUNCTIONS:
-        return sqlite3.SQLITE_OK
-    return sqlite3.SQLITE_DENY
+def execute_sql(db, sql):
+    tables = {name.lower() for name, in db.execute(TABLES_SQL)}
+    reads = set()
+    sources = set()
+
+    def authorize(action, first, second, database, source):
+        if action == sqlite3.SQLITE_SELECT:
+            if source:
+                sources.add(source.lower())
+            return sqlite3.SQLITE_OK
+        # COUNT(*) can emit an empty-column read without a database name.
+        if action == sqlite3.SQLITE_READ and (database == "main" or (database is None and second == "")):
+            if first.lower() in tables:
+                reads.add((first.lower(), database))
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_FUNCTION and (second or "").lower() in FUNCTIONS:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
+    db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_BYTES)
+    db.set_authorizer(authorize)
+    cursor = db.execute(sql)
+    if cursor.description is None:
+        raise ValueError("Expected a read query")
+    # COUNT(*) on a CTE shadowing a table also emits an unqualified read.
+    if not any(database == "main" or name not in sources for name, database in reads):
+        raise ValueError("Query must read a table from the selected dataset.")
+    return cursor
 
 
 def query(path, operation, arg, seconds=None):
@@ -80,15 +100,11 @@ def query(path, operation, arg, seconds=None):
         deadline = time.monotonic() + (QUERY_SECONDS if seconds is None else seconds)
         db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
         if operation == "tables":
-            cursor = db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+            cursor = db.execute(TABLES_SQL)
         elif operation == "describe":
             cursor = db.execute("SELECT name,type,pk FROM pragma_table_info(?)", (arg,))
         else:
-            db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_BYTES)
-            db.set_authorizer(authorize)
-            cursor = db.execute(arg)
-            if cursor.description is None:
-                raise ValueError("Expected a read query")
+            cursor = execute_sql(db, arg)
         rows = cursor.fetchmany(MAX_ROWS + 1)
         result = dict(columns=[c[0] for c in cursor.description], rows=rows[:MAX_ROWS],
                       truncated=len(rows) > MAX_ROWS)

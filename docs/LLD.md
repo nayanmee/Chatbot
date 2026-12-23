@@ -55,6 +55,19 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - Durable trace rows record waits, model requests, compaction and tool calls. SSE reads a consistent snapshot every 150 ms per connected viewer and sends only changes, plus heartbeat comments.
 - One application database per instance. Restart interrupts unfinished runs and open trace rows. No automatic provider replay.
 
+### Dataset scope · web and CLI
+
+| Evidence available to the answering step | Response |
+|---|---|
+| Current SQL or preview rows with values | Check the draft against the results, then format the answer. |
+| Schema only | The draft must name a discovered table or column. |
+| New preference only | Acknowledge the change with fixed text. Reapplying the same setting adds no evidence. |
+| Empty result, missing values only or failed read | Explain the outcome with fixed text. |
+| No evidence | Redirect to the selected dataset. Withhold the unsupported draft from the model trace. |
+
+- History and clarification resolve intent. Recheck facts on follow-ups and saved runs. A pending clarification takes precedence over the final-answer check.
+- SQLite must report a read of a dataset table. Literal-only queries and catalog lookups cannot establish row evidence.
+
 ### Clarification contract
 
 ```json

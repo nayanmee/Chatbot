@@ -34,6 +34,7 @@
 | Conservative answer checks | A clear result can move ahead of setup text locally. Unsupported claims can use the existing correction turn. | Specific wording patterns catch some errors. Offline replays verify handling of known drafts. Live evaluations measure model behavior. |
 | Require a basis on SQL and previews | Check prerequisites before reading rows without a separate planning call. An explicit comparison can proceed directly. | The model still judges whether a request is explicit, a prior decision applies or a field is unique. A skipped attempt uses part of the model budget. |
 | Dataset-independent instructions and structured clarification | Valid choices and requested caveats survive across schemas | The model may ask an unnecessary question or add unwanted prose. Live evaluations check both behaviors. |
+| Require current evidence for factual answers | A saved preference or past answer cannot authorize a new claim. No separate classifier call. | Even a formatting follow-up may need another read. A table read or schema reference alone cannot prove that every statement follows from the data. |
 | Google ADK with direct Sarvam adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |
 | Chat-level memory | Independent preferences and meanings per chat | Users repeat preferences in new chats. |
 | Hybrid compaction | Bounds repeated history while retaining older context | Summaries cost a model call and may omit details. Keep preferences and confirmed meanings separately. |

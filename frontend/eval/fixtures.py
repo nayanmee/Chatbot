@@ -14,6 +14,7 @@ def fixture(root, seed):
     raw = list(rows())
     random.Random(seed).shuffle(raw)
     variants = {
+        "atlas": ("places", "country, capital", [("Australia", "Canberra"), ("Peru", "Lima")]),
         "weights": ("weighings", "id, gross_kg, net_kg", [(1, 12, 9), (2, 18, 11)]),
         "renamed": ("tickets", "ticket_id, team_name, bot_delay_s, human_delay_s, misc",
                     [(*row, 113) for row in raw]),

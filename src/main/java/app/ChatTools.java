@@ -106,7 +106,11 @@ public final class ChatTools {
         if (name.endsWith(" definition")) name = "definition";
         if (name.equals("presentation") || name.endsWith(" presentation")) name = "format";
         if (name.equals("definition")) memory.define(run.id(), value.strip());
-        else if (FORMATTING.contains(name)) memory.remember(run.chatId(), name, value.strip());
+        else if (FORMATTING.contains(name)) {
+            if (value.strip().equals(memory.preferences(run.chatId()).get(name)))
+                return Map.of("status","unchanged","key",name);
+            memory.remember(run.chatId(), name, value.strip());
+        }
         else return Map.of("status","error","message","Retry with key precision, format, units, language or definition.");
         return Map.of("status","saved","key",name);
     }

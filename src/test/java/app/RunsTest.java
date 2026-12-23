@@ -221,9 +221,9 @@ class RunsTest {
         nextCall().complete("Earlier summary");
         nextCall().complete("Final answer");
         await(third,"COMPLETED");
-        assertTrue(contexts.remove().contains("Original answer"));
+        assertTrue(contexts.remove().contains(AnswerChecks.SAVED));
         var latest = contexts.remove();
-        assertTrue(latest.contains("Next answer") && !latest.contains("Original answer"));
+        assertTrue(latest.contains(AnswerChecks.SCOPE) && !latest.contains(AnswerChecks.SAVED));
         assertEquals(2, offersTools.size());
         offersTools.remove();
         assertFalse(offersTools.remove(), "Compaction leaves only the final model call");
@@ -297,7 +297,8 @@ class RunsTest {
         post(runs, Map.of("requestId",key,"savedQuestionId",save(),"source","CLI"),409);
         call.complete("original result");
         var before = await(original,"COMPLETED");
-        assertEquals("original result", before.path("answer").asText());
+        // The fake provider has no dataset tools. Even a saved run must not publish its draft.
+        assertEquals(AnswerChecks.SCOPE, before.path("answer").asText());
         server.close();
         boot(2);
         assertEquals(original, RunQuestion.submit(runs, saved, key));
@@ -306,7 +307,9 @@ class RunsTest {
         var rerun = RunQuestion.submit(runs, saved, UUID.randomUUID());
         assertNotEquals(original, rerun);
         nextCall().complete("changed result");
-        assertEquals("changed result", await(rerun,"COMPLETED").get("answer").asText());
+        assertEquals(AnswerChecks.SCOPE, await(rerun,"COMPLETED").get("answer").asText());
+        assertNotEquals(get("/"+original+"/snapshot").at("/trace/0/seq"),
+            get("/"+rerun+"/snapshot").at("/trace/0/seq"));
         assertEquals(before, get("/" + original));
         assertEquals(2, calls.get());
     }
@@ -403,9 +406,9 @@ class RunsTest {
         nextCall().complete("Answer two");
         await(follow,"COMPLETED");
         String context = contexts.remove();
-        for (var text : List.of("Answer one","Human only","compact tables","And last week?"))
+        for (var text : List.of(AnswerChecks.SAVED,"Human only","compact tables","And last week?"))
             assertTrue(context.contains(text),context);
-        assertFalse(context.contains("Independent reply"));
+        assertFalse(context.contains("Independent") || context.contains("Answer one"));
         var history = json.readTree(client.send(HttpRequest.newBuilder(runs.resolve("chats/"+chat)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
         assertEquals(2,history.path("turns").size());
     }
@@ -466,13 +469,24 @@ class RunsTest {
         assertEquals(419,trace.getLast().promptTokens());
     }
 
+    // Seed distinct historical results directly. The unit-test transport has no MCP
+    // dataset, so sending a made-up answer through it must never create these rows.
+    private UUID priorTurn(UUID chat, String question, String answer, String definition) {
+        var store = server.getBean(RunStore.class);
+        var r = store.accept(new RunStore.Request(UUID.randomUUID(),chat,question,null,RunStore.Source.WEB)).run();
+        assertTrue(store.start(r.id()));
+        if (definition != null) store.memory.define(r.id(),definition);
+        var span = store.memory.begin(r.id(),"MODEL","fixture","");
+        store.memory.end(span,"COMPLETED",answer);
+        store.finish(r.id(),answer,null);
+        return r.id();
+    }
+
     @Test void compactionKeepsOriginalHistoryAndRecentTurns() throws Exception {
         boot(1);
         var chat = UUID.randomUUID();
         for (int i=0;i<3;i++) {
-            var turn = turn(chat,"Long historical question about a particular time window "+i);
-            nextCall().complete("answer "+i);
-            await(turn,"COMPLETED");
+            priorTurn(chat,"Long historical question about a particular time window "+i,"answer "+i,null);
         }
         contexts.clear();
         var id = turn(chat,"Follow-up");
@@ -498,7 +512,7 @@ class RunsTest {
         String call = get("/"+id+"/snapshot").at("/pending/callId").asText();
         post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","human replies"),202);
         nextCall().complete("obsolete value");
-        await(id,"COMPLETED");
+        String prior = await(id,"COMPLETED").get("answer").asText();
         var saved = post(runs.resolve("questions"),Map.of("chatId",chat,"question","Average time?"),200);
         var pref = turn(chat,"Always give me a table");
         tool("save_preference",Map.of("key","format","value","table format"));
@@ -512,20 +526,16 @@ class RunsTest {
         String actual = contexts.remove();
         assertTrue(actual.contains("human replies"));
         assertTrue(actual.contains("table format"));
-        assertFalse(actual.contains("obsolete value"));
+        assertFalse(actual.contains(prior) || actual.contains("obsolete value"));
     }
 
     @Test void savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn() throws Exception {
         boot(1);
         var chat = UUID.randomUUID();
         String first = "Count active listings by region. Active means currently open.";
-        var base = turn(chat, first);
-        nextCall().complete("Old result 54321");
-        await(base,"COMPLETED");
+        priorTurn(chat,first,"Old result 54321",null);
         String follow = "Same metric, just the north.";
-        var north = turn(chat,follow);
-        nextCall().complete("Old result 12345");
-        await(north,"COMPLETED");
+        var north = priorTurn(chat,follow,"Old result 12345",null);
         var change = turn(chat,"From now on active means open in the past month.");
         tool("save_preference",Map.of("key","metric definition","value","Active means open in the past month"));
         nextCall().complete("remember");
@@ -659,14 +669,8 @@ class RunsTest {
                 nextCall().completeExceptionally(new IllegalStateException("offline failure"));
                 await(failed,"FAILED");
             }
-            var id = turn(chat,"Q"+i);
-            original.add(id);
-            if (i==5 || i==6) {
-                tool("save_preference",Map.of("key","definition","value",i==5 ? "active means listed" : "active means sold"));
-                nextCall().complete("remember");
-            }
-            nextCall().complete("original answer "+i);
-            await(id,"COMPLETED");
+            String definition = i==5 ? "active means listed" : i==6 ? "active means sold" : null;
+            original.add(priorTurn(chat,"Q"+i,"original answer "+i,definition));
         }
         var saved = post(runs.resolve("questions"),Map.of("runId",original.get(4),"chatId",chat,"question","Q5"),200);
         var questions = client.send(HttpRequest.newBuilder(runs.resolve("questions")).GET().build(),
@@ -701,7 +705,7 @@ class RunsTest {
         assertEquals(store.snapshot(rerun).trace(),store.snapshot(fork.turns().getLast().id()).trace());
         assertEquals(Map.of("format","short tables"),fork.preferences());
         assertEquals(List.of("Q1","Q2","Q3","Q4","Q5"),fork.turns().stream().map(RunStore.Run::question).toList());
-        assertEquals(List.of("original answer 1","original answer 2","original answer 3","original answer 4","fresh fifth answer"),
+        assertEquals(List.of("original answer 1","original answer 2","original answer 3","original answer 4",AnswerChecks.SCOPE),
             fork.turns().stream().map(RunStore.Run::answer).toList());
 
         contexts.clear();
@@ -711,7 +715,7 @@ class RunsTest {
         nextCall().complete("branch reply");
         await(follow,"COMPLETED");
         var input = contexts.remove();
-        for (String expected : List.of("original answer 1","original answer 4","fresh fifth answer","active means listed","short tables"))
+        for (String expected : List.of("original answer 1","original answer 4",AnswerChecks.SCOPE,"active means listed","short tables"))
             assertTrue(input.contains(expected),input);
         for (String excluded : List.of("discarded request","original answer 5","original answer 6","original answer 10",
                 "active means sold","verbose paragraphs"))
@@ -756,7 +760,7 @@ class RunsTest {
             nextCall().complete("step");
         }
         nextCall().complete("Final answer");
-        assertEquals("Final answer",await(id,"COMPLETED").path("answer").asText());
+        assertEquals(AnswerChecks.SAVED,await(id,"COMPLETED").path("answer").asText());
         assertEquals(10,calls.get());
         for(int i=0;i<9;i++)assertTrue(offersTools.remove());
         assertFalse(offersTools.remove());
@@ -800,7 +804,7 @@ class RunsTest {
         String table = "| Rank | Player |\n|---|---|\n| 1 | A |";
         nextCall().complete(table+"\n\n"+TOOL_TEXT);
         nextCall().complete("No verified ranking is available.");
-        assertEquals("No verified ranking is available.",await(id,"COMPLETED").path("answer").asText());
+        assertEquals(AnswerChecks.SCOPE,await(id,"COMPLETED").path("answer").asText());
         assertTrue(contexts.stream().noneMatch(c -> c.contains("DSML")));
         assertFalse(get("/"+id+"/snapshot").toString().contains("DSML"));
         var repeated = turn(chat,"And last season?");
@@ -811,7 +815,8 @@ class RunsTest {
         String sql = "DSML summary\n\n```sql\nSELECT * FROM scores WHERE points < 10\n```";
         var valid = turn(chat,"Show the SQL example");
         nextCall().complete(sql);
-        assertEquals(sql,await(valid,"COMPLETED").path("answer").asText());
+        assertNull(AnswerChecks.invalidDraft(sql));
+        assertEquals(AnswerChecks.SCOPE,await(valid,"COMPLETED").path("answer").asText());
     }
 
     @Test void blankFinalTextHasSpecificFailureAtBudgetLimit() throws Exception {
@@ -850,14 +855,15 @@ class RunsTest {
         assertEquals(1,calls.get());
     }
 
-    @Test void listOnlyKeepsRequestedCaveatAlongsideTable() throws Exception {
-        boot(1);
-        var id = turn(UUID.randomUUID(),"Show only the top two cities, and include a caveat about missing values.");
+    @Test void listOnlyKeepsRequestedCaveatAlongsideTable() {
+        var checks = new AnswerChecks();
+        String request = "Show only the top two cities, and include a caveat about missing values.";
         String answer = "| City | Trips |\n|---|---|\n| A | 50 |\n| B | 30 |\n\n10 trips had no city recorded.";
-        nextCall().complete(answer);
-        assertEquals(answer,await(id,"COMPLETED").path("answer").asText());
-        assertEquals(answer,get("/"+id+"/snapshot").at("/run/answer").asText());
-        assertEquals(1,calls.get());
+        assertEquals(AnswerChecks.SCOPE,checks.fallback(answer));
+        checks.completed("execute_readonly_sql",Map.of(),Map.of("text_output",List.of(Map.of(
+            "columns",List.of("city","trips"),"rows",List.of(List.of("A",50),List.of("B",30),List.of("unknown",10))))));
+        assertNull(checks.fallback(answer));
+        assertEquals(answer,checks.present(answer,request));
     }
 
     @Test void derivedCountsNeedQueryEvidence() {
