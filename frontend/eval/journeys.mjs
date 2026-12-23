@@ -456,7 +456,15 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
     await button(name).click();
     await dialog.waitFor({ state: "hidden" });
   };
-  const names = ["modelLimit", "uploadMb", "maxColumns", "compactTokens", "maxModelCalls", "recentTurns"];
+  const names = [
+    "modelLimit",
+    "maxModelCalls",
+    "sqlTimeoutSeconds",
+    "uploadMb",
+    "maxColumns",
+    "compactTokens",
+    "recentTurns",
+  ];
   const fieldsMatch = async (values) => {
     for (const name of names)
       if ((await field(name).inputValue()) !== String(values[name])) return false;
@@ -467,6 +475,7 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
   c.check("Settings show the current workspace limits", await fieldsMatch(initial.values));
   await shot(p, "settings");
   await field("uploadMb").fill("1");
+  await field("sqlTimeoutSeconds").fill("1");
   await closeSettings("Cancel");
   await openSettings();
   c.check(
@@ -481,6 +490,17 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
     (await dialog.isVisible()) && (await lab.api("settings")).version === initial.version,
   );
   await field("modelLimit").fill("1");
+  const timeout = field("sqlTimeoutSeconds");
+  for (const value of ["0", "1.5", "61"]) {
+    await timeout.fill(value);
+    c.check(
+      "Invalid SQL timeout blocks saving (" + value + " seconds)",
+      (await timeout.getAttribute("aria-invalid")) === "true" && (await button("Save changes").isDisabled()),
+    );
+  }
+  await timeout.fill("1");
+  c.check("A one-second SQL timeout is valid", await button("Save changes").isEnabled());
+  await timeout.fill("60");
   await closeSettings("Save changes");
   await p.reload();
   await ready(p);
@@ -488,7 +508,10 @@ async function U5({ p, c, lab, upload, shot, ask, expectHttp, menu, ready }) {
   const saved = await lab.api("settings");
   c.check(
     "Saved limits survive a reload",
-    saved.values.uploadMb === 1 && saved.values.modelLimit === 1 && (await fieldsMatch(saved.values)),
+    saved.values.uploadMb === 1 &&
+      saved.values.modelLimit === 1 &&
+      saved.values.sqlTimeoutSeconds === 60 &&
+      (await fieldsMatch(saved.values)),
   );
   await closeSettings("Cancel");
 

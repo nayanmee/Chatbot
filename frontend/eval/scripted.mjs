@@ -118,10 +118,16 @@ export function script(lab) {
     }
     if (q === "Open question" && !m.includes("Custom answer")) {
       const description = body.tools.find((t) => t.function.name === "execute_readonly_sql")?.function.description;
-      if (!["5s", "LIKE patterns up to 256 bytes", "instr", "lag", "substr"].every((s) => description?.includes(s)))
+      if (!["20s timeout", "LIKE patterns up to 256 bytes", "instr", "lag", "substr"].every((s) => description?.includes(s)))
         throw Error("The SQL constraints did not reach the model");
       if (!done) return result(tool("describe_table", { table: "conversations" }));
       return result(tool("ask_user", { question: "What time range?", options: [] }));
+    }
+    if (q === "Verify SQL timeout") {
+      const description = body.tools.find((t) => t.function.name === "execute_readonly_sql")?.function.description;
+      if (!description?.startsWith("1s timeout")) throw Error("SQL timeout did not reach the model");
+      if (!done) return result(sql("SELECT count(*) FROM conversations a CROSS JOIN conversations b CROSS JOIN conversations c"));
+      return text("The query timed out.");
     }
     if (q === "Clarify" && !m.includes("Use the human reply")) {
       const schema = body.tools.find((t) => t.function.name === "ask_user").function.parameters;
@@ -222,7 +228,7 @@ export async function controlledTool(lab) {
         method: req.method,
         headers: Object.fromEntries(
           Object.entries(req.headers).filter(([k]) =>
-            ["accept", "content-type", "mcp-protocol-version", "x-service-token", "x-dataset-id"].includes(k),
+            ["accept", "content-type", "mcp-protocol-version", "x-service-token", "x-dataset-id", "x-sql-timeout-seconds"].includes(k),
           ),
         ),
         body: raw || undefined,
@@ -335,4 +341,15 @@ export async function isolation(c, lab) {
     "Deny tool calls without the service credential",
     result.includes("Unauthorized") && !result.includes("conversations"),
   );
+  const { version, values } = await lab.api("settings");
+  const changed = await lab.api("settings", { version, values: { ...values, sqlTimeoutSeconds: 1 } });
+  const saved = await lab.save(await lab.chat(), "Verify SQL timeout");
+  const { snap } = await lab.cli(saved.id, uuid());
+  const query = snap.trace.find((t) => t.name === "execute_readonly_sql");
+  c.check(
+    "CLI rerun advertises and enforces the configured SQL timeout",
+    snap.run.status === "COMPLETED" && query?.status === "FAILED" && query.output.includes("Query exceeded 1s"),
+    query?.output,
+  );
+  await lab.api("settings", { version: changed.version, values });
 }

@@ -45,7 +45,7 @@ class DatasetToolsTest(unittest.TestCase):
     def test_sql_tool_advertises_enforced_limits(self):
         tools = asyncio.run(server.list_tools())
         description = next(t.description for t in tools if t.name == 'execute_readonly_sql')
-        for detail in ['5s', '100 rows', '65536 JSON bytes', ' '.join(sorted(FUNCTIONS)),
+        for detail in ['20s timeout', '100 rows', '65536 JSON bytes', ' '.join(sorted(FUNCTIONS)),
                        'LIKE patterns up to 256 bytes', 'one scan']:
             self.assertIn(detail, description)
 
@@ -69,12 +69,35 @@ class DatasetToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.OperationalError, 'pattern too complex'):
             query(self.path, 'sql', f"SELECT 'x' LIKE '{pattern}%'")
 
+    def test_sql_timeout_is_request_scoped(self):
+        headers = {'x-service-token': 'local', 'x-dataset-id': 'support'}
+        ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
+        with patch.dict(os.environ, MCP_TOKEN='local', DATASET_ROOT=str(self.path.parent)), \
+                patch.object(server, 'get_context', return_value=ctx):
+            for raw in ['0', '-1', '1.5', '61', '', 'abc', '1,60']:
+                headers['x-sql-timeout-seconds'] = raw
+                with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, 'SQL timeout'):
+                    asyncio.run(execute_readonly_sql('SELECT 1', ctx))
+            for seconds in [1, 60, 20]:
+                headers['x-sql-timeout-seconds'] = str(seconds)
+                tools = asyncio.run(server.list_tools())
+                sql = next(t for t in tools if t.name == 'execute_readonly_sql')
+                self.assertTrue(sql.description.startswith(f'{seconds}s timeout'))
+                self.assertEqual(set(sql.inputSchema['properties']), {'sql'})
+
     def test_timeout_reports_how_to_reduce_work(self):
-        request = SimpleNamespace(headers={'x-service-token': 'local', 'x-dataset-id': 'support'})
+        headers = {'x-service-token': 'local', 'x-dataset-id': 'support'}
+        request = SimpleNamespace(headers=headers)
         ctx = SimpleNamespace(request_context=SimpleNamespace(request=request))
+        sql = 'SELECT sum(first_human_reply_seconds) FROM conversations'
         with patch.dict(os.environ, MCP_TOKEN='local', DATASET_ROOT=str(self.path.parent)), \
                 patch('mcp_server.server.time') as clock:
-            # Cross the deadline at the first progress callback without sleeping.
-            clock.monotonic.side_effect = [0, 6]
-            with self.assertRaisesRegex(ValueError, 'exceeded 5s.*narrower scope'):
-                asyncio.run(execute_readonly_sql('SELECT sum(first_human_reply_seconds) FROM conversations', ctx))
+            # Simulate elapsed query time without waiting for wall-clock deadlines.
+            for seconds in [20, 1, 60]:
+                if seconds != 20:
+                    headers['x-sql-timeout-seconds'] = str(seconds)
+                clock.monotonic.side_effect = [0, seconds + 0.1]
+                with self.assertRaisesRegex(ValueError, f'exceeded {seconds}s.*narrower scope'):
+                    asyncio.run(execute_readonly_sql(sql, ctx))
+                clock.monotonic.side_effect = [0] + [seconds - 0.1] * 100
+                self.assertTrue(json.loads(asyncio.run(execute_readonly_sql(sql, ctx)))['rows'])

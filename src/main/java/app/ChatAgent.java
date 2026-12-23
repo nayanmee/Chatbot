@@ -75,7 +75,9 @@ final class ChatAgent {
         if (!env.matchesProfiles("offline")) {
             var params = StreamableHttpServerParameters.builder()
                 .url(env.getProperty("MCP_URL","http://127.0.0.1:8787/mcp"))
-                .headers(Map.of("X-Dataset-ID",memory.dataset(run.chatId()),"X-Service-Token",env.getRequiredProperty("MCP_TOKEN"))).build();
+                .headers(Map.of("X-Dataset-ID",memory.dataset(run.chatId()),
+                    "X-Service-Token",env.getRequiredProperty("MCP_TOKEN"),
+                    "X-SQL-Timeout-Seconds",Integer.toString(limits.sqlTimeoutSeconds()))).build();
             tools.add(new McpToolset(params));
         }
         int remaining = remainingCalls(run,limits);

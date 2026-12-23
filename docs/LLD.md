@@ -64,9 +64,9 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 ## Workspace settings
 
 - `GET /api/settings` → version, effective values, deployment defaults and allowed ranges.
-- `POST /api/settings` → version and all six values. Reject invalid input (400) and stale edits (409). Commit one SQLite row before applying the update.
+- `POST /api/settings` → version and all seven values. Reject invalid input (400) and stale edits (409). Commit one SQLite row before applying the update.
 - Resize the shared fair semaphore in place. Lowering capacity lets existing calls finish while new calls wait.
-- Snapshot call and memory limits per run through clarification. Restart interrupts pending runs and discards those snapshots.
+- Snapshot call, SQL and memory limits per run through clarification. Restart interrupts pending runs and discards those snapshots.
 - Uploads → require multipart Content-Length. Check temporary and dataset storage before spooling, reserve space for concurrent transfers and enforce the exact file size after parsing. `uploadMb=-1` skips only the numeric size cap. Existing schemas remain readable up to 2,000 columns.
 
 ## Context and answer checks
@@ -77,6 +77,6 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - **Intent** · Apply the current request, confirmed meanings and compatible chat defaults. Check row meaning, units, boundaries and joins before combining fields.
 - **Clarification** · Validate the question and options. Pause for every well-formed request, including choices that combine similarly named fields. Return malformed calls to the model for correction.
 - **Budget** · Flag the last chance to call tools. Reserve the final dispatch for an answer. Invalid output, unsupported counts and conflicting percentage comparisons share one correction attempt within the remaining budget.
-- **SQL** · MCP advertises its function allowlist, 5 s deadline, 100 rows and 65,536 JSON bytes. SQLite enforces a 256-byte pattern limit on `LIKE`. Text searches and partitioned `lag` use the same read-only path. Timeouts suggest simplifying the query or asking the user to narrow the scope.
+- **SQL** · The backend sends the run's `sqlTimeoutSeconds` via `X-SQL-Timeout-Seconds` on MCP requests. MCP advertises and enforces that deadline per query (1–60 s, default 20 s). The model cannot set it. SQLite checks elapsed time every 1,000 VM instructions. Read-only authorization, 100 rows, 65,536 JSON bytes and the 256-byte `LIKE` pattern limit still apply.
 - **Model output** · Reject blank answers and DSML tool markup before Markdown formatting. Never run SQL from answer text. If correction fails or no calls remain, show a failure. Preserve older records and traces, show invalid answers as failed and omit them from chat memory.
 - **Presentation** · The model follows the requested format. Preserve the complete validated Markdown, including caveats and explanations alongside tables.

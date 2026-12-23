@@ -25,7 +25,7 @@
 | Structural metadata only at upload | No model cost or stored guesses about meaning | Repeated interpretation may increase token usage. Revisit if quality or cost suffers. |
 | Read schema per run | A clarification reuses recent structural hints without another discovery call | The model may need to inspect omitted fields or refresh a schema that changed during the pause. |
 | Model-generated SQL | Flexible joins and aggregations across unfamiliar schemas | Requires enforced read-only permissions and resource limits. Valid SQL can still answer the wrong question. |
-| Prefer one aggregate and use existing indexes | No extra planning query, index build or copy on upload. Reads always reflect the current data. | Large scans and window functions can still exceed five seconds. Investigate repeated slow queries offline before adding an index. |
+| One configurable SQL timeout per workspace | A 20-second default lets longer scans finish. Fast queries return immediately. No extra planning or index builds. | A costly query can occupy a worker longer, even on a small dataset. Each run keeps the timeout it started with. |
 | Markdown-only answers | One renderer for prose and tables | Model may miscopy values. Revisit tool-backed tables if mismatches occur. |
 | Evaluation-only LLM judge | Handles varied Markdown with one judge call per answer | Costs credits and can misgrade. Check known examples and retain evidence. |
 | Single agent with self-review and user clarification | No separate verifier call | The agent can miss ambiguity or repeat a SQL logic mistake. |

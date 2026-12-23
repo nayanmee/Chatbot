@@ -4,7 +4,7 @@ import "./settings.css";
 
 const sections = [
   {
-    heading: "Model execution",
+    heading: "Execution limits",
     icon: Cpu,
     fields: [
       [
@@ -18,6 +18,12 @@ const sections = [
         "Model calls per run",
         "Includes summaries and retries. Higher limits can use more credits.",
         "calls",
+      ],
+      [
+        "sqlTimeoutSeconds",
+        "SQL query timeout",
+        "Time allowed per query in new web and CLI runs.",
+        "seconds",
       ],
     ],
   },

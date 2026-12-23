@@ -11,20 +11,46 @@ from contextlib import closing
 
 from mcp.server.fastmcp import Context, FastMCP
 
-server = FastMCP("datasets", host="127.0.0.1", port=int(os.getenv("MCP_PORT", "8787")),
-                 stateless_http=True, json_response=True)
 FUNCTIONS = set("count sum avg total min max round coalesce ifnull nullif abs lower upper "
                 "date time datetime strftime julianday unixepoch length substr trim like instr lag".split())
-QUERY_SECONDS = 5
+QUERY_SECONDS = 20
 MAX_LIKE_BYTES = 256
 MAX_ROWS = 100
 MAX_RESULT_BYTES = 65_536
 SQL_DESCRIPTION = (
-    f"One read-only SQLite SELECT. {QUERY_SECONDS}s timeout, at most {MAX_ROWS} rows and "
+    f"One read-only SQLite SELECT. At most {MAX_ROWS} rows and "
     f"{MAX_RESULT_BYTES} JSON bytes. Functions are limited to {' '.join(sorted(FUNCTIONS))}. "
     f"LIKE patterns up to {MAX_LIKE_BYTES} bytes. Combine measures in one scan with conditional aggregates. "
     "Avoid unnecessary joins and sorts."
 )
+
+
+def query_seconds(headers):
+    raw = headers.get("x-sql-timeout-seconds")
+    if raw is None:
+        return QUERY_SECONDS
+    if not re.fullmatch(r"[1-9][0-9]?", raw) or int(raw) > 60:
+        raise ValueError("SQL timeout must be 1–60 whole seconds.")
+    return int(raw)
+
+
+class DatasetServer(FastMCP):
+    async def list_tools(self):
+        # FastMCP creates fresh tool descriptions for each request. Never change shared metadata.
+        tools = await super().list_tools()
+        try:
+            request = self.get_context().request_context.request
+        except ValueError:  # Direct SDK calls outside an HTTP request
+            request = None
+        seconds = query_seconds(request.headers if request is not None else {})
+        for tool in tools:
+            if tool.name == "execute_readonly_sql":
+                tool.description = f"{seconds}s timeout per query. {SQL_DESCRIPTION}"
+        return tools
+
+
+server = DatasetServer("datasets", host="127.0.0.1", port=int(os.getenv("MCP_PORT", "8787")),
+                       stateless_http=True, json_response=True)
 
 
 def authorize(action, first, second, database, source):
@@ -38,14 +64,14 @@ def authorize(action, first, second, database, source):
     return sqlite3.SQLITE_DENY
 
 
-def query(path, operation, arg):
+def query(path, operation, arg, seconds=None):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA query_only=ON")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)
         db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 10_000)
         db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        deadline = time.monotonic() + QUERY_SECONDS
+        deadline = time.monotonic() + (QUERY_SECONDS if seconds is None else seconds)
         db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
         if operation == "tables":
             cursor = db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -77,13 +103,14 @@ async def read(ctx, operation, arg=""):
     path = Path(os.environ["DATASET_ROOT"]).resolve() / (dataset + ".db")
     if path.is_symlink() or not path.is_file():
         raise ValueError("Unknown dataset")
+    seconds = query_seconds(headers)
     try:
-        return await asyncio.to_thread(query, path, operation, arg)
+        return await asyncio.to_thread(query, path, operation, arg, seconds)
     except sqlite3.OperationalError as error:
         if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT:
             raise
         raise ValueError(
-            f"Query exceeded {QUERY_SECONDS}s. Simplify the query or ask for a narrower scope. "
+            f"Query exceeded {seconds}s. Simplify the query or ask for a narrower scope. "
             "Do not repeat the same scan or report a sample as the full result."
         ) from error
 

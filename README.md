@@ -26,6 +26,7 @@ Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mo
 |---|---:|---:|---|
 | Concurrent model calls | 2 | 1–16 | Immediately across web and CLI. Active calls finish. |
 | Model calls per run | 10 | 2–50 | New runs, including their summaries and clarification replies |
+| SQL query timeout | 20 seconds | 1–60 seconds | Each query in a new web or CLI run. A clarification keeps the original timeout. |
 | File size | 32 MB | Positive whole MB or available disk space | New uploads |
 | Total columns across tables | 500 | 1–2,000 | New uploads |
 | Summary threshold | 8,000 estimated tokens | 1–64,000 | New runs |
@@ -33,7 +34,7 @@ Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mo
 
 Select **Use available disk space** to remove the fixed file size limit (`UPLOAD_MB=-1` at startup). Uploads need room for a temporary file and the saved database. The browser sends the file length automatically.
 
-Settings persist in the local history database. Compose defaults come from `MODEL_LIMIT`, `MAX_MODEL_CALLS`, `UPLOAD_MB`, `MAX_COLUMNS`, `COMPACT_TOKENS` and `RECENT_TURNS`. The interactive limit stays at one active question per chat.
+Settings persist in the local history database. Compose defaults come from `MODEL_LIMIT`, `MAX_MODEL_CALLS`, `SQL_TIMEOUT_SECONDS`, `UPLOAD_MB`, `MAX_COLUMNS`, `COMPACT_TOKENS` and `RECENT_TURNS`. The interactive limit stays at one active question per chat.
 
 ### Reproduce the saved-question demo
 

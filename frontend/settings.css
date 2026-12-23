@@ -88,7 +88,7 @@
 }
 .setting {
   clear: both;
-  padding: 9px 0;
+  padding: 6px 0;
   display: grid;
   align-items: center;
   grid-template-columns: 1fr 154px;
@@ -211,6 +211,7 @@
     font-size: 12px;
   }
   .setting {
+    padding-block: 5px;
     grid-template-columns: 1fr 116px;
     gap: 6px 12px;
   }

@@ -7,6 +7,9 @@ const java = {
   R3: [
     "interactiveSlotAndFailureCleanupAtLimitOne",
     "settingsValidateAtomicallyAndSurviveRestart",
+    "migratesLegacySettingsWithoutLosingOverrides",
+    "rejectsInvalidTimeoutsAtomically",
+    "timeoutPersistsAndResetFollowsEnvironment",
     "uploadLimitsApplyToNewDatasetsOnly",
     "diskOnlyModeAndStagingCapacity",
     "invalidUploadsExplainWhatToChange",
@@ -38,6 +41,7 @@ const python = {
   S1: [
     "test_denied_queries_leave_dataset_unchanged",
     "test_sql_tool_advertises_enforced_limits",
+    "test_sql_timeout_is_request_scoped",
     "test_like_pattern_limit_counts_bytes",
     "test_timeout_reports_how_to_reduce_work",
   ],
@@ -57,7 +61,7 @@ export async function gates(suite, built) {
         if (!built) throw Error("Build failed");
         const start = Date.now();
         exec("mvn", ["-q", "test", "-Dmaven.test.failure.ignore=true"]);
-        for (const name of ["RunsTest", "UploadSettingsTest"]) {
+        for (const name of ["RunsTest", "UploadSettingsTest", "SqlTimeoutSettingsTest"]) {
           const file = "target/surefire-reports/TEST-app." + name + ".xml";
           if (fs.statSync(file).mtimeMs < start - 10) throw Error("No fresh JUnit evidence for " + name);
           Object.assign(cases, JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind, file])));
