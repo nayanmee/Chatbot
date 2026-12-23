@@ -36,12 +36,6 @@ final class AnswerChecks {
         return hasToolText(text) ? Issue.TOOL_TEXT : null;
     }
 
-    private static final Pattern LIST_ONLY = Pattern.compile(
-        "(?i)\\b(?:list|show|return|display) (?:me )?only\\b");
-    private static final Pattern NEEDS_PROSE = Pattern.compile(
-        "(?i)\\b(?:why|explain|describe|reason|reasons|recommend|justify|summarize)\\b");
-    private static final Pattern TABLE = Pattern.compile(
-        "(?m)^\\h*\\|[^\\n]+\\|\\h*\\n\\h*\\|[ :|\\t-]*-[ :|\\t-]*\\|\\h*(?:\\n\\h*\\|[^\\n]+\\|\\h*)+");
     private static final Pattern RATIO = Pattern.compile(
         "(?i)(?<![\\w.])([0-9]+)\\s+(?:out\\s+)?of\\s+(?:the\\s+)?([0-9]+)(?![\\w]|\\.\\d)");
     private final Set<Long> values = ConcurrentHashMap.newKeySet();
@@ -132,13 +126,5 @@ final class AnswerChecks {
             }
         }
         return false;
-    }
-
-    static String present(String question, String answer) {
-        if (!LIST_ONLY.matcher(question).find() || NEEDS_PROSE.matcher(question).find()) return answer;
-        var table = TABLE.matcher(answer.replace("\r\n","\n"));
-        if (!table.find()) return answer;
-        String only = table.group().strip();
-        return table.find() ? answer : only;
     }
 }

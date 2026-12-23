@@ -29,6 +29,7 @@
 | Markdown-only answers | One renderer for prose and tables | Model may miscopy values. Revisit tool-backed tables if mismatches occur. |
 | Evaluation-only LLM judge | Handles varied Markdown with one judge call per answer | Costs credits and can misgrade. Check known examples and retain evidence. |
 | Single agent with self-review and user clarification | No separate verifier call | The agent can miss ambiguity or repeat a SQL logic mistake. |
+| Dataset-independent instructions and structured clarification | Valid choices and requested caveats survive across schemas | The model may ask an unnecessary question or add unwanted prose. Live evaluations check both behaviors. |
 | Google ADK with direct Sarvam adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |
 | Chat-level memory | Independent preferences and meanings per chat | Users repeat preferences in new chats. |
 | Hybrid compaction | Bounds repeated history while retaining older context | Summaries cost a model call and may omit details. Keep preferences and confirmed meanings separately. |

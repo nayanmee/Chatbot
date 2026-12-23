@@ -12,7 +12,11 @@ const java = {
     "invalidUploadsExplainWhatToChange",
   ],
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",
-  R5: ["clarificationAndSessionSurviveReconnect", "schemaHintsAreBoundedStructuralAndRunLocal"],
+  R5: [
+    "clarificationAndSessionSurviveReconnect",
+    "schemaHintsAreBoundedStructuralAndRunLocal",
+    "discoveredColumnsCanStillNeedClarificationBeforeCombining",
+  ],
   R6: ["compactionKeepsOriginalHistoryAndRecentTurns", "settingsRemainStableAcrossClarification"],
   R7: [
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
@@ -24,6 +28,7 @@ const java = {
     "lastDispatchAfterClarificationIsReservedForAnAnswer",
     "toolTextOnFinalCallAfterClarificationFailsWithoutReplay",
     "toolTextGetsAtMostOneCorrectionBeforeMarkdownFormatting",
+    "listOnlyKeepsRequestedCaveatAlongsideTable",
     "blankFinalTextHasSpecificFailureAtBudgetLimit",
     "legacyToolTextIsExcludedFromHistoryAnswersAndFuturePrompts",
   ],

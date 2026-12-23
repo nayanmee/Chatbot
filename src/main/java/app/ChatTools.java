@@ -2,24 +2,18 @@ package app;
 
 import com.google.adk.tools.Annotations.Schema;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 public final class ChatTools {
     private final Memory memory;
     private final RunStore.Run run;
     private static final Set<String> FORMATTING = Set.of("format", "precision", "units", "language");
-    private static final Pattern SUM = Pattern.compile("\\b([a-z]+)(_\\w+)\\s*\\+\\s*([a-z]+)\\2\\b");
-    private static final Pattern COMBINE = Pattern.compile("\\+|\\b(?:add|sum|combine|combined|plus|together)\\b");
     private static final int MAX_HINT_CHARS = 4096;
-    private record SchemaHint(String hint, Set<String> columns) {}
-    private final LinkedHashMap<String,SchemaHint> schemas = new LinkedHashMap<>();
-    private boolean rejected;
+    private final LinkedHashMap<String,String> schemas = new LinkedHashMap<>();
 
     ChatTools(Memory memory, RunStore.Run run) {
         this.memory = memory;
@@ -36,10 +30,8 @@ public final class ChatTools {
         for (var table : tables) {
             if (!(table instanceof Map<?,?> t) || !(t.get("rows") instanceof List<?> rows)) continue;
             var fields = new ArrayList<String>();
-            var names = new HashSet<String>();
             for (var row : rows) {
                 if (!(row instanceof List<?> r) || r.isEmpty() || !(r.getFirst() instanceof String name)) continue;
-                if (!list) names.add(name.toLowerCase(Locale.ROOT));
                 String type = !list && r.size()>1 && r.get(1) instanceof String s ? s : "";
                 fields.add(type.isBlank() ? name : name+" "+type);
             }
@@ -47,32 +39,17 @@ public final class ChatTools {
             String hint = Memory.clean(key + ": " + String.join(", ",fields)).replaceAll("\\p{Cntrl}"," ");
             if (Boolean.TRUE.equals(t.get("truncated"))) hint += ", …";
             if (hint.length()>MAX_HINT_CHARS) hint = hint.substring(0,MAX_HINT_CHARS-1)+"…";
-            schemas.putLast(key,new SchemaHint(hint,names));
+            schemas.putLast(key,hint);
             while (schemaHints().length() > MAX_HINT_CHARS)
                 schemas.pollFirstEntry();
         }
     }
 
     synchronized String schemaHints() {
-        return String.join("\n",schemas.values().stream().map(SchemaHint::hint).toList());
+        return String.join("\n",schemas.values());
     }
 
-    // Reject one invented A_unit + B_unit alternative only when the request singles
-    // out one qualifier and both columns were discovered together. Never supply a user reply.
-    synchronized boolean rejectSum(String prompt) {
-        String request = run.question().toLowerCase(Locale.ROOT);
-        if (rejected || COMBINE.matcher(request).find()) return false;
-        var sum = SUM.matcher(prompt.toLowerCase(Locale.ROOT).replaceAll("[`\"*]", ""));
-        if (!sum.find()) return false;
-        var words = List.of(request.split("[^a-z0-9]+"));
-        String a = sum.group(1), suffix = sum.group(2), b = sum.group(3);
-        if (words.contains(a) == words.contains(b)) return false;
-        if (schemas.values().stream().noneMatch(s -> s.columns().contains(a+suffix) && s.columns().contains(b+suffix))) return false;
-        rejected = true;
-        return true;
-    }
-
-    @Schema(description="Ask for a missing ranking criterion before data exploration, or resolve an ambiguous field. "
+    @Schema(description="Ask the user to resolve a material ambiguity or supply a missing decision criterion. "
         + "Call alone. Put all choices in options, never in question.")
     public Map<String,Object> ask_user(
             @Schema(name="question",description="One short question without a list") String question,

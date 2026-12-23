@@ -2,9 +2,10 @@ import { randomUUID as uuid } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { until, fixtures } from "./runtime.mjs";
-import { recommendation, runData, sla } from "./live.mjs";
+import { recommendation, runData, sla, validateSLA } from "./live.mjs";
 
 export const marker = "sk_synthetic_local_12345";
 export const question = "Count support conversations";
@@ -18,6 +19,10 @@ export const choices = [
   "Share answered within five minutes",
 ];
 export const wide = "A".repeat(190);
+const timing = {
+  question: "Does the human response time already include time spent waiting for the bot?",
+  options: ["Use human_seconds alone", "Use bot_seconds + human_seconds"],
+};
 const tool = (name, args) => ({
   content: null,
   tool_calls: [
@@ -67,17 +72,12 @@ export function script(lab) {
       );
     }
     if (q === sla) {
-      // Reproduce the unwarranted clarification after schema discovery.
-      if (!done) return result(tool("describe_table", { table: "chats" }));
-      const calls = body.messages.flatMap((msg) => msg.tool_calls || []).map((t) => t.function.name);
-      if (!calls.includes("ask_user"))
-        return result(
-          tool("ask_user", {
-            question: "Which measurement?",
-            options: ["human_seconds", "bot_seconds + human_seconds"],
-          }),
-        );
-      if (!calls.includes("execute_readonly_sql"))
+      // Deliberately ask after discovery. Only a confirmed reply should authorize the next step.
+      if (!m.includes(timing.options[0])) {
+        if (!done) return result(tool("describe_table", { table: "chats" }));
+        return result(tool("ask_user", timing));
+      }
+      if (!done)
         return result(
           sql(
             "SELECT queue, sum(human_seconds<=300), count(*), 100.0*sum(human_seconds<=300)/count(*) FROM chats GROUP BY queue",
@@ -171,13 +171,31 @@ export function script(lab) {
 
 export async function replayDataErrors(c, lab) {
   if (lab.live) throw Error("Replays require the scripted transport");
-  await runData(lab, c, "D1", true);
-  const first = c.steps.findLast((s) => s.runId);
+  const dataset = await lab.upload(path.join(lab.tmp, "inputs", "boundary.db"));
+  const { id } = await lab.submit(await lab.chat(dataset), sla);
+  const paused = await lab.done(id);
   c.check(
-    "Invented timing sum skipped before pausing",
-    first.trace.some((t) => t.name === "ask_user" && t.status === "SKIPPED") &&
-      first.trace.some((t) => t.name === "execute_readonly_sql" && t.output?.includes("2, 5, 40")),
+    "Clarification exposes both timing choices before calculation",
+    paused.run.status === "WAITING_FOR_USER" &&
+      paused.pending?.question === timing.question &&
+      isDeepStrictEqual(paused.pending.options, timing.options) &&
+      paused.trace.some((t) => t.name === "describe_table" && t.status === "COMPLETED") &&
+      !paused.trace.some((t) => t.name === "execute_readonly_sql"),
   );
+  const first = await lab.done(id, timing.options[0]);
+  c.observe(first);
+  const asks = first.trace.filter((t) => t.name === "ask_user");
+  c.check(
+    "Same run uses the confirmed timing definition on the five-row fixture",
+    first.run.id === id &&
+      asks.length === 1 &&
+      asks[0].status === "COMPLETED" &&
+      asks[0].output === timing.options[0] &&
+      first.trace.some(
+        (t) => t.name === "execute_readonly_sql" && t.status === "COMPLETED" && t.output?.includes("2, 5, 40"),
+      ),
+  );
+  validateSLA(c, first.run.answer ?? "", { Test: { met: 2, total: 5, pct: 40 } });
   await runData(lab, c, "D5", true);
   const second = c.steps.findLast((s) => s.runId);
   c.check(

@@ -7,7 +7,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 | Command | Coverage |
 |---|---|
 | `./evaluate.sh` | 39 scenarios, 52 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
-| `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests and scripted D1/D5 error replays under U6. |
+| `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests, a scripted D1 clarification and a D5 comparison error replay under U6. |
 | `./evaluate.sh --focused` | Only D1's five-row upload and D5's recommendation. One live attempt each. Local checks, no paid judge, browser or Docker. |
 | `./evaluate.sh --focused=D5` | Rerun only the recommendation. Use `--focused=D1` for only the boundary. |
 | `./evaluate.sh --resume=RUN_ID` | Resume with the original mode flag. Completed attempts stay unchanged. |

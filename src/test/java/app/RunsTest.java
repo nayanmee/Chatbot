@@ -807,16 +807,14 @@ class RunsTest {
         assertEquals(1,calls.get());
     }
 
-    @Test void listOnlyKeepsOneMarkdownTableWithoutUnrequestedCommentary() {
-        String query = "Which queues missed the target? List only the failing queues and their percentages.";
-        String table = "| Queue | % within |\n|---|---|\n| Returns | 80% |\n| Delivery | 85% |";
-        String prose = "Below target\n\n"+table+"\n\nPayments landed exactly at 90% and Orders at 95%.";
-        assertEquals(table,AnswerChecks.present(query,prose));
-        assertEquals(prose,AnswerChecks.present(query+" Explain why.",prose));
-        assertEquals(prose,AnswerChecks.present("Compare all queues.",prose));
-        String two = prose+"\n\n"+table;
-        assertEquals(two,AnswerChecks.present(query,two));
-        assertEquals("No matching rows.",AnswerChecks.present(query,"No matching rows."));
+    @Test void listOnlyKeepsRequestedCaveatAlongsideTable() throws Exception {
+        boot(1);
+        var id = turn(UUID.randomUUID(),"Show only the top two cities, and include a caveat about missing values.");
+        String answer = "| City | Trips |\n|---|---|\n| A | 50 |\n| B | 30 |\n\n10 trips had no city recorded.";
+        nextCall().complete(answer);
+        assertEquals(answer,await(id,"COMPLETED").path("answer").asText());
+        assertEquals(answer,get("/"+id+"/snapshot").at("/run/answer").asText());
+        assertEquals(1,calls.get());
     }
 
     @Test void derivedCountsNeedQueryEvidence() {
@@ -858,24 +856,33 @@ class RunsTest {
         assertTrue(new ChatTools(store.memory,next).schemaHints().isEmpty());
     }
 
-    @Test void onlyInventedSumsOfDiscoveredAlternativesGetOneReconsideration() {
-        var store = new RunStore(dir.resolve("state.db").toString());
-        var schema = Map.of("text_output",List.of(Map.of("rows",List.of(
-            List.of("email_seconds","",0),List.of("phone_seconds","",0)))));
-        String prompt = "Use phone_seconds alone or " + "`email_seconds + phone_seconds`?";
-        for (String question : List.of("Average phone delay?", "Average delay?", "Email and phone delay?",
-            "Combined phone delay?", "Average wait for phone customers?")) {
-            var run = store.accept(new RunStore.Request(UUID.randomUUID(),UUID.randomUUID(),question,
-                null,RunStore.Source.WEB)).run();
-            var tools = new ChatTools(store.memory,run);
-            assertFalse(tools.rejectSum(prompt));
-            tools.observeSchema("describe_table",Map.of("table","events"),schema);
-            assertFalse(tools.rejectSum("Which field, phone_seconds or email_seconds?"));
-            assertFalse(tools.rejectSum("other_seconds + phone_seconds?"));
-            boolean specific = question.equals("Average phone delay?") || question.equals("Average wait for phone customers?");
-            assertEquals(specific,tools.rejectSum(prompt),question);
-            assertFalse(tools.rejectSum(prompt));
+    @Test void discoveredColumnsCanStillNeedClarificationBeforeCombining() throws Exception {
+        boot(1);
+        var store = server.getBean(RunStore.class);
+        var agent = server.getBean(ChatAgent.class);
+        var limits = server.getBean(WorkspaceSettings.class).values();
+        var run = store.accept(new RunStore.Request(UUID.randomUUID(),UUID.randomUUID(),
+            "What is the average shipping time from order placement to delivery?",null,RunStore.Source.WEB)).run();
+        assertTrue(store.start(run.id()));
+        // The offline profile has no MCP server. Seed the same hints a describe_table result provides.
+        var tools = new ChatTools(store.memory,run);
+        tools.observeSchema("describe_table",Map.of("table","orders"),Map.of("text_output",List.of(
+            Map.of("rows",List.of(List.of("packing_minutes","INTEGER"),List.of("shipping_minutes","INTEGER"))))));
+        String question = "Does shipping_minutes already include packing time?";
+        var options = List.of("Yes, use shipping_minutes","No, use packing_minutes + shipping_minutes");
+        tool("ask_user",Map.of("question",question,"options",options));
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var answer = pool.submit(() -> agent.answer(run,limits,tools));
+            nextCall().complete("ask");
+            assertNull(answer.get(6,SECONDS));
         }
+        var input = contexts.remove();
+        assertTrue(input.contains("packing_minutes") && input.contains("shipping_minutes"));
+        var snapshot = store.snapshot(run.id());
+        assertEquals("WAITING_FOR_USER",snapshot.run().status());
+        assertEquals(question,snapshot.pending().question());
+        assertEquals(options,snapshot.pending().options());
+        assertEquals(1,calls.get());
     }
 
     @Test void validatePercentagePointDirectionAndSizeAgainstOneQuery() {
