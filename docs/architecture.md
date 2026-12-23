@@ -77,7 +77,8 @@ flowchart LR
 | New interactive turn, chat busy | Reject and identify active run |
 | New interactive turn, chat idle | Create run |
 | Different idle chat | Allow independent run |
-| New saved execution, any chat state | Create an isolated run, even for the same saved question |
+| Web click while a saved execution is active | Reopen the active result and its pending clarification |
+| Deliberate saved execution, any chat state | Create an isolated run, even for the same saved question |
 
 See [trade-offs](tradeoffs.md) for the lost UUID case.
 
@@ -153,7 +154,7 @@ See [trade-offs](tradeoffs.md) for the lost UUID case.
 ## Chat-level memory
 
 - History, preferences and clarifications stay within their originating chat, even when two chats use the same dataset.
-- Reopening a chat restores its context. New chats start with no inherited preferences.
+- Reopening a chat restores its context. **New chat** starts empty. **Continue in new chat** copies the selected context once.
 - One ADK session per interactive chat. Saved runs use isolated context. Agent calls `save_preference` for explicit ongoing preferences.
 - Persist structured preferences in chat state and supply them on subsequent turns, even after history compaction.
 - One-off instructions apply to the current turn only.
@@ -164,6 +165,8 @@ See [trade-offs](tradeoffs.md) for the lost UUID case.
 - Rerun from UI or CLI → read the originating chat’s latest presentation preferences at run start. Explicit question instructions take precedence.
 - Query current data. Do not replay old tool results or import the entire conversation.
 - Preserve the rendered answer per run. Preference changes never reformat history.
+- Saved history → original answer plus web and CLI executions, newest first. Reruns leave the interactive conversation unchanged.
+- Continue → copy earlier completed turns, selected answer, confirmed meanings and formatting. Keep the same dataset. Exclude later turns and the source summary.
 - Check → save at two decimals, switch to zero, rerun via CLI. Earlier answer stays at two decimals.
 
 ## Hybrid context compaction

@@ -3,7 +3,7 @@ import { exec } from "./runtime.mjs";
 import { packaging } from "./compose.mjs";
 const java = {
   R1: ["fiveDistinctRequestsAcrossBothClients", "liveLimitAcrossClients"],
-  R2: "duplicateRaceLostResponseAndRestart",
+  R2: ["duplicateRaceLostResponseAndRestart", "webMayJoinAnActiveSavedRunAndRetryTheSameRequestAfterRestart"],
   R3: [
     "interactiveSlotAndFailureCleanupAtLimitOne",
     "settingsValidateAtomicallyAndSurviveRestart",
@@ -17,6 +17,9 @@ const java = {
   R7: [
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
     "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",
+    "onlyCompletedSavedExecutionsCanBranch",
+    "clarifiedRerunKeepsItsOwnMeaningAndFormattingAcrossBranchRetries",
+    "branchRestoresEarlierTurnsWithFreshAnswerAndIndependentMemory",
     "ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes",
     "lastDispatchAfterClarificationIsReservedForAnAnswer",
   ],

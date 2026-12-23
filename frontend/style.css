@@ -174,8 +174,18 @@ aside small {
   min-width: 0;
   flex: 1;
 }
-.row button:first-child svg {
+.row button + button {
+  padding-inline: 8px;
+}
+.row button:first-child svg,
+.row .lucide-activity,
+aside .lucide-git-branch {
   color: #ef7481;
+}
+aside code {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
 }
 .foot {
   margin-top: auto;
@@ -633,6 +643,43 @@ h1 em {
   font-size: 16px;
   line-height: 1.6;
 }
+.saved-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 24px 0 28px -10px;
+  font-size: 14px;
+}
+.saved-toolbar button {
+  padding-block: 9px;
+}
+.saved-toolbar button:first-child {
+  color: #c0c5d0;
+}
+.saved-view > small svg {
+  color: #ef7481;
+}
+.saved-view > h1 {
+  font-size: clamp(20px, 2.3vw, 26px);
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 8px 0 24px;
+}
+.saved-view article {
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+.saved-run .actions button {
+  color: var(--ink);
+  background: #191c25;
+  border: 1px solid #333845;
+}
+.saved-run .actions button:enabled:hover {
+  background: #242934;
+}
 .bubble {
   margin: 28px 0 30px auto;
   background: #252935;
@@ -1028,6 +1075,9 @@ pre {
   }
   .actions {
     float: none;
+  }
+  .saved-run .actions button {
+    margin-bottom: 6px;
   }
   td,
   th {

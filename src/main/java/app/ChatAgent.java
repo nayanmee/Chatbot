@@ -148,7 +148,7 @@ final class ChatAgent {
                     runner.sessionService().appendEvent(session,event).blockingGet();
                 }
             }
-            String context = "Chat formatting defaults: "+memory.preferences(run.chatId())
+            String context = "Chat formatting defaults: "+memory.preferences(run)
                 +"\nConfirmed clarifications: "+memory.context(run)
                 +"\nEarlier summary: "+(run.savedQuestionId()==null ? memory.summary(run.chatId()) : "")
                 +"\nCurrent request: "+run.question();

@@ -38,7 +38,7 @@ Settings persist in the local history database. Compose defaults come from `MODE
 ### Reproduce the saved-question demo
 
 1. In **Customer support**, ask “For each queue, what percentage of chats received a first human response within 300 seconds inclusive? Include met and total counts. Count unanswered chats as misses.”
-2. Select **Save question**, copy its ID from the sidebar and close the browser.
+2. Select **Save question**. Click the saved title to see its original answer, then click **Run again** to capture a fresh baseline. Copy its ID from the sidebar and close the browser.
 3. Append 20 Returns misses and run the saved question from the repository root. Replace `SAVED_ID` with the copied UUID.
 
 ```sh
@@ -46,7 +46,13 @@ docker compose exec -T backend python3 demo/support.py batch /data/datasets/supp
 ./run-question SAVED_ID
 ```
 
-4. Reopen the chat. Compare the two timestamped answers and their execution details. Returns should move from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. Repeating the batch adds zero rows.
+4. Reopen **Saved questions** and select the title. Compare the web and CLI results and their execution details. Returns should move from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. Repeating the batch adds zero rows.
+
+### Follow up on a result
+
+- Click a saved title to browse its history for free. The play button starts a run or opens one already in progress.
+- Choose **Continue in new chat** on any completed rerun. This copies the earlier conversation and selected answer without calling the model.
+- If you saved Q5 of ten questions, the new chat contains Q1–Q4 and the selected Q5 answer. The original chat keeps all ten. Each chat can take its own follow-ups.
 
 Each new run can consume credits. Answer clarification prompts in the terminal. To recover a request after a disconnect, use `./run-question SAVED_ID REQUEST_UUID` with the printed request UUID. Omit it for a new execution.
 
@@ -141,6 +147,8 @@ curl -sS http://127.0.0.1:8080/api/runs
 
 - POST /api/runs accepts requestId, source (WEB or CLI) and either savedQuestionId or chatId + question. All IDs are UUIDs.
 - New submission → 202. Retry → 200 with original run. Conflicting payload or busy interactive chat → 409.
+- The web client sends `coalesce: true` for saved runs. A second tab can join an active execution (200). The CLI and API accept independent requests by default.
+- POST /api/runs/{id}/branch accepts a `requestId` UUID and returns a new chat binding for a completed saved execution. Retry the same UUID to recover the same chat.
 - GET /api/runs/{id} retrieves current status. The CLI subscribes to the SSE snapshot stream and accepts clarification replies from stdin.
 - Save a specific historical turn by including its `runId` with `chatId` and `question` in POST /api/questions. Text-only saves use the latest chat context.
 - RUN_DB defaults to runs.db. Use one backend instance per DB. Startup interrupts unfinished work without replaying paid calls.
@@ -160,7 +168,7 @@ curl -N http://127.0.0.1:8080/api/runs/RUN_ID/events
 - Each SSE event named snapshot replaces the prior view. It includes run, trace and pending. A reconnect receives the current full snapshot. Closing the stream leaves execution running.
 - GET /api/runs/{id}/snapshot also returns the persisted timeline after completion or restart. Times on trace entries are Unix milliseconds.
 - For WAITING_FOR_USER, use pending.callId and a nonempty reply. The backend rejects a stale or duplicate reply with 409. The original run ID stays unchanged.
-- GET /api/chats/{id} returns history, summary and preferences. Completed interactive messages inform later turns. Saved runs reuse confirmed meanings captured at save time and current chat formatting defaults.
+- GET /api/chats/{id} returns interactive history, summary and preferences. GET /api/runs includes saved executions. Saved runs use the meanings captured at save time and formatting preferences captured at run start.
 - COMPACT_TOKENS defaults to 8000 estimated tokens (four characters per token). Older turns are summarized before the next request, keeping the latest two intact and full history on disk.
 
 ```sh

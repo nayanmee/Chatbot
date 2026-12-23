@@ -1,5 +1,6 @@
 package app;
 
+import app.RunStore.Binding;
 import java.io.IOException;
 import java.nio.file.*;
 import java.sql.*;
@@ -16,7 +17,6 @@ import static org.springframework.http.HttpStatus.*;
 final class Datasets {
     record Dataset(String id, String name) {}
     record Column(String tableName, String name, String type) {}
-    record Binding(UUID chatId, String datasetId) {}
     private final RunStore store;
     private final Path root;
     private final WorkspaceSettings settings;
@@ -35,8 +35,7 @@ final class Datasets {
 
     @GetMapping("/questions")
     List<RunStore.Question> questions() {
-        return store.db.query("SELECT * FROM questions ORDER BY rowid DESC",
-            (r,i) -> new RunStore.Question(UUID.fromString(r.getString(1)),UUID.fromString(r.getString(2)),r.getString(3)));
+        return store.questions();
     }
 
     @GetMapping("/bindings")
@@ -44,12 +43,13 @@ final class Datasets {
         // Older support chats predate the upload registry. Resolve them on the server
         // so an incomplete browser cache never needs to guess ownership.
         return store.db.query("""
-            SELECT chat,dataset FROM bindings
+            SELECT b.chat,b.dataset,f.run FROM bindings b LEFT JOIN branches f ON b.chat=f.chat
             UNION ALL
-            SELECT chat,'support' FROM (SELECT chat FROM runs UNION SELECT chat FROM questions) AS history
+            SELECT chat,'support',NULL FROM (SELECT chat FROM runs UNION SELECT chat FROM questions) AS history
             WHERE NOT EXISTS (SELECT 1 FROM bindings b WHERE b.chat=history.chat)
             """, (r,i) ->
-            new Binding(UUID.fromString(r.getString(1)),r.getString(2)));
+            new Binding(UUID.fromString(r.getString(1)),r.getString(2),
+                r.getString(3)==null ? null : UUID.fromString(r.getString(3))));
     }
 
     @PostMapping("/datasets/{id}/chats")
@@ -57,7 +57,7 @@ final class Datasets {
         UUID chat = UUID.randomUUID();
         if (store.db.update("INSERT INTO bindings SELECT ?,id FROM datasets WHERE id=?",chat.toString(),id)==0)
             throw new ResponseStatusException(NOT_FOUND);
-        return new Binding(chat,id);
+        return new Binding(chat,id,null);
     }
 
     @GetMapping("/datasets/{id}/schema")

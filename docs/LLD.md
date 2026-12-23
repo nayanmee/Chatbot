@@ -1,6 +1,6 @@
 # Low-level design
 
-## 1 · Domain model — proposed
+## 1 · Domain model
 
 ```text
 Dataset 1 ─── * Chat 1 ─── * SavedQuestion
@@ -23,6 +23,23 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - One active interactive turn per chat. Saved executions share the model cap but have independent contexts.
 - Saving a completed turn creates a saved question without adding a run. Link the original run as the baseline.
 - A clarification reply targets a pending call in the same run.
+
+## Saved history and branching
+
+```text
+Chat A    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (80%) ─ Q6 … Q10
+                              └─ Saved history → 75% → 72%
+                                                  │
+Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────┘
+                                  └─ New follow-up
+```
+
+- `GET /api/questions` returns the exact source `runId`. Web history groups executions by `savedQuestionId`.
+- `POST /api/runs` with `coalesce: true` joins the newest active execution of that saved ID. SQLite stores the second key in `joined_requests` so retries still resolve after completion.
+- First start snapshots formatting in `run_preferences`. Clarification resumes reuse it. Older runs without a snapshot use empty defaults for branching.
+- `POST /api/runs/{id}/branch` accepts a request UUID in `requestId`. Only completed saved runs qualify. A retry returns the same binding. Reused key with a different run → 409.
+- One transaction creates a dataset binding, copies completed interactive turns strictly before the source, then copies the chosen result and formatting. Text-only saves without a baseline start with that result and saved meanings.
+- `inherited_turns` records each turn’s meanings and references the original trace. The new chat builds its own summary. `GET /api/bindings` includes `branchRunId` for sidebar labels.
 
 ## Implemented chat lifecycle
 

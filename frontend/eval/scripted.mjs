@@ -138,7 +138,12 @@ export function script(lab) {
       );
     if (q === "Protect credentials") return text("Protected string " + marker);
     if (q === "Tool error") return text("The table does not exist. Please select an available table.");
-    if (q === question || q === "Inspect upload") return text("There are **1,200 conversations**.");
+    if (q === question || q === "Inspect upload") {
+      // Echo the count returned by the real MCP tool so reruns can prove freshness.
+      const count = JSON.stringify(body.messages.at(-1).content).match(/\[\s*\[\s*(\d+)/)?.[1];
+      if (!count) throw Error("No conversation count in SQL result");
+      return text("There are **" + Number(count).toLocaleString("en-US") + " conversations**.");
+    }
     if (q === "Clarify") return text("Applied the human reply definition.");
     return text("Completed — " + q);
   };

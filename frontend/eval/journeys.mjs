@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { fixtures, until } from "./runtime.mjs";
 import { seed } from "./suite.mjs";
@@ -9,14 +10,18 @@ const answered = (p) => active(p).locator(".answer").waitFor();
 const schema = (p) => p.getByText("Schema", { exact: true }).click();
 const selected = (p) => p.locator("select").inputValue();
 const supportReply = "Use the human reply";
-async function rerun(p, menu, apiPost) {
+async function clickRun(p, menu, text) {
   await menu(p);
-  const [r] = await Promise.all([apiPost(p, "runs"), p.locator("aside .row button").first().click()]);
-  return r.json();
+  await p.locator("aside .row").filter({ hasText: text }).getByLabel("Run saved question").click();
 }
 
-async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store, menu, apiPost }) {
+async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store, menu, apiPost, openSaved }) {
   await shot(p, "empty");
+  const before = "Earlier context";
+  const after = "Later turn in the original chat";
+  await ask(p, before);
+  await answered(p);
+  await ready(p);
   const release = controls.gate(question);
   const run = await ask(p, question);
   await until(
@@ -31,7 +36,7 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
   );
   const details = active(p).locator(":scope > details");
   c.check("Trace initially closed", !(await details.evaluate((d) => d.open)));
-  await expand(p);
+  await expand(p, 1);
   await until(async () =>
     /running/i.test(
       await active(p)
@@ -45,7 +50,7 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
   await answered(p);
   await ready(p);
   const s = await lab.done(run.id);
-  const a = await expand(p);
+  const a = await expand(p, 1);
   const sql = a
     .locator(".step")
     .filter({ has: p.locator("summary").filter({ hasText: "execute_readonly_sql" }) })
@@ -65,17 +70,94 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
   c.check("All trace entries", (await a.locator(".step").count()) === s.trace.length);
   await shot(p, "trace");
   const saved = await store(p);
-  const other = await rerun(p, menu, apiPost);
+  await ask(p, after);
+  await p.locator(".answer").nth(2).waitFor();
+  await ready(p);
+  await openSaved(p, question);
+  const original = p.locator(".original-run .answer");
+  const results = p.locator(".saved-run .answer");
+  await original.waitFor();
+  c.check(
+    "Opening a saved question shows only its source answer without executing",
+    saved.runId === run.id &&
+      (await original.innerText()).includes("1,200") &&
+      (await p.locator("article").count()) === 1 &&
+      !(await input(p).count()) &&
+      (await lab.api("runs")).length === 3,
+  );
+
+  fixtures(lab.tmp, "mutate", lab.base, "misses");
+  const resume = controls.gate(question);
+  const runAgain = p.getByRole("button", { name: "Run again", exact: true });
+  const [response] = await Promise.all([apiPost(p, "runs"), runAgain.click()]);
+  const rerun = await response.json();
+  await p.locator(".saved-run .thinking").waitFor();
+  c.check("Run again is disabled while active", await runAgain.isDisabled());
+  await clickRun(p, menu, question);
+  await p.locator(".saved-run .thinking").waitFor();
+  resume();
+  await results.first().waitFor();
+  c.check(
+    "Repeated click joins one active execution and the original answer stays intact",
+    response.request().postDataJSON().coalesce === true &&
+      rerun.savedQuestionId === saved.id &&
+      rerun.id !== run.id &&
+      (await lab.api("runs")).filter((r) => r.savedQuestionId === saved.id).length === 1 &&
+      (await original.innerText()).includes("1,200") &&
+      (await results.first().innerText()).includes("1,220"),
+  );
+  fixtures(lab.tmp, "mutate", lab.base, "hits");
+  await runAgain.click();
+  await results.nth(1).waitFor();
+  await p.reload();
+  await results.nth(1).waitFor();
+  const counts = (await results.allInnerTexts()).map((t) => t.match(/1,\d+/)?.[0]);
+  c.check(
+    "Completed reruns survive reload, newest first, without creating chats",
+    isDeepStrictEqual(counts, ["1,240", "1,220"]) &&
+      (await lab.api("bindings")).length === 1 &&
+      !(await p.locator(".composer").count()),
+    counts.join(" · "),
+  );
+  await shot(p, "saved");
+
+  const [created] = await Promise.all([
+    apiPost(p, "runs/" + rerun.id + "/branch"),
+    p.locator(".saved-run").filter({ hasText: "1,220" }).getByText("Continue in new chat").click(),
+  ]);
+  const branch = await created.json();
+  await ready(p);
   await p.locator(".answer").nth(1).waitFor();
   c.check(
-    "Fresh saved run in original chat",
-    other.chatId === run.chatId &&
-      other.id !== run.id &&
-      other.savedQuestionId === saved.id &&
-      (await p.locator(".bubble").allInnerTexts()).every((q) => q === question) &&
-      (await lab.api("runs")).length === 2,
+    "Continue copies earlier turns and the selected answer only",
+    branch.chatId !== run.chatId &&
+      branch.datasetId === "support" &&
+      isDeepStrictEqual(await p.locator(".bubble").allInnerTexts(), [before, question]) &&
+      (await active(p).locator(".answer").innerText()).includes("1,220"),
+  );
+  const follow = await ask(p, "Follow up on this result");
+  await p.locator(".answer").nth(2).waitFor();
+  const context = (await lab.done(follow.id)).trace.find((t) => t.kind === "MODEL").input;
+  c.check(
+    "Follow-up uses the selected result in an independent chat",
+    follow.chatId === branch.chatId &&
+      context.includes(before) &&
+      context.includes("1,220") &&
+      !context.includes(after) &&
+      !context.includes("1,240") &&
+      !context.includes("1,200"),
+  );
+  await openSaved(p, question);
+  await p.getByText("Back to chat", { exact: true }).click();
+  await ready(p);
+  await p.locator(".answer").nth(2).waitFor();
+  c.check(
+    "Original chat retains its later turn, with no reruns or branch follow-up",
+    isDeepStrictEqual(await p.locator(".bubble").allInnerTexts(), [before, question, after]) &&
+      (await p.locator(".answer").nth(1).innerText()).includes("1,200"),
   );
 }
+
 async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   const pause = (lab.pauseTool = Promise.withResolvers());
   try {
@@ -169,7 +251,7 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   await p.getByText("Reply", { exact: true }).click();
   await ready(p);
 }
-async function U3({ p, c, lab, ask, controls, store, ready, open, input, enter, expectHttp }) {
+async function U3({ p, c, lab, ask, controls, store, ready, open, input, enter, expectHttp, openSaved }) {
   const first = await ask(p, "Initial");
   await answered(p);
   await ready(p);
@@ -200,12 +282,20 @@ async function U3({ p, c, lab, ask, controls, store, ready, open, input, enter, 
   release();
   await p.locator("article").filter({ hasText: "Busy in one tab" }).locator(".answer").waitFor();
   await second.reload();
-  await second.locator(".answer").nth(2).waitFor();
+  await second.locator(".answer").nth(1).waitFor();
   c.check(
-    "Correct chat histories",
+    "CLI execution stays out of the original interactive chat",
     (await lab.api("runs")).length === 4 &&
       (await other.locator("article").count()) === 1 &&
-      !/Independent chat/.test(await second.locator("section").innerText()),
+      isDeepStrictEqual(await second.locator(".bubble").allInnerTexts(), ["Initial", "Busy in one tab"]),
+  );
+  await openSaved(second, "Initial");
+  await second.locator(".saved-run .answer").waitFor();
+  c.check(
+    "Saved history shows the original web answer and the CLI execution",
+    (await second.locator(".original-run .byline small").innerText()).startsWith("Web") &&
+      (await second.locator(".saved-run .byline small").innerText()).startsWith("CLI") &&
+      (await second.locator(".saved-run .answer").innerText()) === cli.text,
   );
 }
 
@@ -579,8 +669,9 @@ async function U9({ p, c, lab, ask, ready, menu, store, apiPost, shot }) {
     await fn();
     const ids = await p.evaluate(() => [localStorage.datasetId, localStorage.chatId]);
     const history = await lab.api("runs");
-    const match = history.filter((r) => r.chatId === ids[1]).reverse();
-    const expected = snapshots.filter((r) => r.chatId === ids[1]);
+    const visible = (r) => r.chatId === ids[1] && !r.savedQuestionId;
+    const match = history.filter(visible).reverse();
+    const expected = snapshots.filter(visible);
     const rendered = await p.locator(".bubble").allInnerTexts();
     const bindings = await lab.api("bindings");
     const pending = match.filter((r) => r.status === "WAITING_FOR_USER");
@@ -617,8 +708,12 @@ async function U9({ p, c, lab, ask, ready, menu, store, apiPost, shot }) {
       await ready(p);
     });
     await step("rerun", async () => {
-      snapshots.push(await rerun(p, menu, apiPost));
-      await p.locator(".answer").nth(1).waitFor();
+      const text = snapshots.at(-1).question;
+      const [res] = await Promise.all([apiPost(p, "runs"), clickRun(p, menu, text)]);
+      snapshots.push(await res.json());
+      await p.locator(".saved-run .answer").waitFor();
+      await p.getByText("Back to chat", { exact: true }).click();
+      await answered(p);
       await ready(p);
     });
     await step("new chat", another);
@@ -647,7 +742,7 @@ async function U9({ p, c, lab, ask, ready, menu, store, apiPost, shot }) {
         .locator("aside > button")
         .filter({ hasText: "turn " + j })
         .click();
-      await p.locator(".answer").nth(1).waitFor();
+      await answered(p);
       await ready(p);
     });
     if (random() < 0.5) await step("refresh", refresh);

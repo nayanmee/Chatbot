@@ -52,6 +52,14 @@ final class Memory {
             CREATE TABLE IF NOT EXISTS preferences(
               chat TEXT, name TEXT, value TEXT, PRIMARY KEY(chat,name))
             """);
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS run_preferences(
+              run TEXT, name TEXT, value TEXT, PRIMARY KEY(run,name))
+            """);
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS inherited_turns(
+              run TEXT PRIMARY KEY, trace_run TEXT NOT NULL, meanings TEXT NOT NULL)
+            """);
         db.execute("CREATE TABLE IF NOT EXISTS summaries(chat TEXT PRIMARY KEY, upto INTEGER, summary TEXT)");
         db.execute("CREATE TABLE IF NOT EXISTS saved_context(saved TEXT PRIMARY KEY, meanings TEXT)");
         db.execute("CREATE TABLE IF NOT EXISTS definitions(run TEXT, value TEXT, PRIMARY KEY(run,value))");
@@ -92,10 +100,13 @@ final class Memory {
     }
 
     List<Trace> trace(UUID run) {
-        return db.query("SELECT * FROM trace WHERE run=? ORDER BY seq", (r,i) ->
+        return db.query("""
+            SELECT * FROM trace WHERE run=coalesce((SELECT trace_run FROM inherited_turns WHERE run=?),?)
+            ORDER BY seq
+            """, (r,i) ->
             new Trace(r.getLong("seq"),r.getString("kind"),r.getString("name"),r.getString("status"),
                 r.getString("input"),r.getString("output"),r.getLong("started"),r.getObject("ended")==null ? null : r.getLong("ended")),
-            run.toString());
+            run.toString(), run.toString());
     }
 
     void pause(UUID run, Prompt prompt, long span) {
@@ -154,6 +165,8 @@ final class Memory {
                   FROM clarifications WHERE reply IS NOT NULL
                 UNION ALL
                 SELECT run, 1, rowid, 'Standing definition: ' || value FROM definitions
+                UNION ALL
+                SELECT run, 2, rowid, meanings FROM inherited_turns WHERE meanings<>''
             )
             SELECT fact FROM facts JOIN runs r ON r.id=facts.run
             WHERE (r.chat=? AND r.saved IS NULL AND r.status='COMPLETED' AND r.rowid<=?) OR r.id=?
@@ -164,7 +177,8 @@ final class Memory {
 
     // Called inside the save transaction. The UI identifies a specific historical
     // turn. A text-only API save is a new question in the chat's current context.
-    void capture(RunStore.Question q, UUID source) {
+    void capture(RunStore.Question q) {
+        UUID source = q.runId();
         String chat = q.chatId().toString();
         long through = Long.MAX_VALUE;
         if (source != null) {
@@ -188,11 +202,30 @@ final class Memory {
             source == null ? null : source.toString(), String.join("\n", references));
     }
 
+    private String savedMeanings(String id) {
+        return String.join("\n", db.queryForList(
+            "SELECT meanings FROM saved_context WHERE saved=?", String.class, id));
+    }
+
+    // Keep facts on their own turns so saving an earlier turn in a branch
+    // cannot pick up later meanings. Traces are immutable and can be shared.
+    void inherit(UUID copy, UUID source, RunStore.Question replacement) {
+        String facts = meanings(null, 0, source);
+        if (replacement != null) {
+            String original = replacement.runId() == null ? savedMeanings(replacement.id().toString())
+                : meanings(null, 0, replacement.runId());
+            facts = (original + "\n" + facts).strip();
+        }
+        db.update("""
+            INSERT INTO inherited_turns(run,trace_run,meanings)
+            VALUES(?,coalesce((SELECT trace_run FROM inherited_turns WHERE run=?),?),?)
+            """, copy.toString(), source.toString(), source.toString(), facts);
+    }
+
     String context(Run run) {
         if (run.savedQuestionId()==null) return meanings(run.chatId(), Long.MAX_VALUE, run.id());
         String id = run.savedQuestionId().toString();
-        String saved = String.join("\n", db.queryForList(
-            "SELECT meanings FROM saved_context WHERE saved=?", String.class, id));
+        String saved = savedMeanings(id);
         var references = db.queryForList("SELECT requests FROM saved_origins WHERE saved=?", String.class, id);
         return saved+"\n"+meanings(null,0,run.id())+
             (references.isEmpty() || references.getFirst().isBlank() ? "" :
@@ -208,11 +241,30 @@ final class Memory {
         db.update("INSERT OR REPLACE INTO preferences VALUES(?,?,?)",chat.toString(),name,preview(value));
     }
 
+    // Only the first QUEUED → RUNNING transition can take this snapshot.
+    // A clarification resume must retain even an initially empty preference set.
+    void snapshotPreferences(UUID id) {
+        db.update("""
+            INSERT INTO run_preferences(run,name,value)
+            SELECT r.id,p.name,p.value FROM runs r JOIN preferences p ON r.chat=p.chat
+            WHERE r.id=? AND r.saved IS NOT NULL AND r.started IS NULL AND r.status='QUEUED'
+            """,id.toString());
+    }
+
+    Map<String,String> preferences(Run run) {
+        return run.savedQuestionId() == null ? preferences(run.chatId())
+            : preferences("SELECT name,value FROM run_preferences WHERE run=?", run.id());
+    }
+
     Map<String,String> preferences(UUID chat) {
+        return preferences("SELECT name,value FROM preferences WHERE chat=?", chat);
+    }
+
+    private Map<String,String> preferences(String query, UUID owner) {
         Map<String,String> result = new TreeMap<>();
-        db.query("SELECT name,value FROM preferences WHERE chat=?", r -> {
+        db.query(query, r -> {
             result.put(r.getString(1),r.getString(2));
-        },chat.toString());
+        },owner.toString());
         return result;
     }
 

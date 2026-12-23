@@ -52,7 +52,7 @@ Each ID describes a repeatable journey. P0 covers release risks. P1 extends cove
 
 | ID | Trigger | Check |
 |---|---|---|
-| U1 P0 | New chat → submit → hold a model call → release → inspect trace → save → rerun | Correct busy controls, answer first, details collapsed initially, calls inspectable while running, each result attached to the right prompt. |
+| U1 P0 | Hold a model call → inspect trace → save a middle turn → rerun twice on changing data → reload → continue from the older result | One run per repeated click while busy. Original and both reruns persist. Follow-up uses only the earlier turns and selected result. Original chat stays unchanged. |
 | U2 P0 | Refresh or close tab during a tool, during clarification and just before completion | Reconnect to same ID. Pending question visible. Submit one reply, reject duplicate. Full trace without duplication. |
 | U3 P0 | Two tabs in same chat, two independent chats, CLI rerun during a chat | No overlapping interactive turns in one chat. Other chats and saved runs proceed. Late replies stay with their originating chat. |
 | U4 P0 | Delay bindings/schema and switch dataset while another request finishes | No incorrect flash of data, stale sidebar, wrong schema, draft loss or unexpected navigation. |

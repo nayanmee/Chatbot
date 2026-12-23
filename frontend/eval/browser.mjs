@@ -37,6 +37,11 @@ async function menu(page) {
   )
     await page.getByLabel("Menu", { exact: true }).click();
 }
+async function openSaved(page, text) {
+  await menu(page);
+  await page.locator("aside .row").getByTitle(text, { exact: true }).click();
+  await page.locator(".saved-view").waitFor();
+}
 async function upload(page, file) {
   const [r] = await Promise.all([
     apiPost(page, "datasets"),
@@ -51,7 +56,9 @@ async function ready(p) {
   );
 }
 async function expand(p, index = 0) {
-  const a = p.locator("article").nth(index);
+  return expandArticle(p.locator("article").nth(index));
+}
+async function expandArticle(a) {
   const details = a.locator(":scope > details");
   if (!(await details.evaluate((d) => d.open))) await details.locator("summary").first().click();
   await a.locator(".step").first().waitFor();
@@ -118,6 +125,7 @@ async function uiCase(suite, browser, lab, c, fn, viewport, controls) {
       input,
       expand,
       menu,
+      openSaved,
       upload,
       ready,
       controls,
@@ -215,9 +223,21 @@ async function demo({ p, lab, c, shot, ask, expand, open, store }) {
     retry.id === cli.id && retry.text === cli.text && requests === lab.requests.length,
   );
   const inspect = async (page, after) => {
-    const answers = page.locator(".answer");
-    await answers.nth(1).waitFor();
-    const captions = await page.locator("article small").allInnerTexts();
+    await ready(page);
+    await page.locator("article .answer").first().waitFor();
+    c.check(
+      after + " · CLI rerun stays out of the source chat",
+      (await page.locator("article").count()) === 1 &&
+        (await page.locator("article .answer").first().innerText()) === rendered,
+    );
+    await openSaved(page, sla);
+    const original = page.locator(".original-run"),
+      rerun = page.locator(".saved-run");
+    await original.locator(".answer").waitFor();
+    await rerun.locator(".answer").waitFor();
+    const captions = await Promise.all(
+      [original, rerun].map((row) => row.locator(".byline small").innerText()),
+    );
     const stamps = await page.evaluate(
       (values) => values.map((d) => new Date(d).toLocaleString()),
       [s.run.createdAt, cli.snap.run.createdAt],
@@ -232,12 +252,12 @@ async function demo({ p, lab, c, shot, ask, expand, open, store }) {
     );
     c.check(
       after + " · 80% before and 75% after",
-      (await answers.first().innerText()) === rendered &&
-        /Returns.*75/.test(await answers.nth(1).innerText()) &&
+      (await original.locator(".answer").innerText()) === rendered &&
+        /Returns.*75/.test(await rerun.locator(".answer").innerText()) &&
         /Returns.*80/.test(rendered),
     );
     for (const [i, snapshot] of [s, cli.snap].entries()) {
-      const a = await expand(page, i);
+      const a = await expandArticle(i === 0 ? original : rerun);
       c.check(
         after + " · complete trace " + (i + 1),
         (await a.locator(".step").count()) === snapshot.trace.length && snapshot.trace.length > 0,
@@ -250,7 +270,7 @@ async function demo({ p, lab, c, shot, ask, expand, open, store }) {
   await lab.restart();
   const restarted = await open(storage);
   await inspect(restarted, "Backend restarted");
-  await restarted.locator("article").last().locator(".answer").scrollIntoViewIfNeeded();
+  await restarted.locator(".saved-run .answer").scrollIntoViewIfNeeded();
   await shot(restarted, "after");
   c.check("Exactly two persisted runs", (await lab.api("runs")).length === 2);
 }

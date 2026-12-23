@@ -509,6 +509,174 @@ class RunsTest {
         }
     }
 
+    @Test void webMayJoinAnActiveSavedRunAndRetryTheSameRequestAfterRestart() throws Exception {
+        boot(2);
+        var saved = save();
+        var first = RunQuestion.submit(runs,saved,UUID.randomUUID());
+        var gate = nextCall();
+        var key = UUID.randomUUID();
+        var join = Map.of("requestId",key,"savedQuestionId",saved,"source","WEB","coalesce",true);
+        assertEquals(first.toString(),post(runs,join,200).path("id").asText());
+        assertEquals(1,get("").size());
+        var independent = RunQuestion.submit(runs,saved,UUID.randomUUID());
+        assertNotEquals(first,independent);
+        nextCall().complete("independent answer");
+        await(independent,"COMPLETED");
+        gate.complete("original answer");
+        var result = await(first,"COMPLETED");
+        server.close();
+        boot(2);
+        assertEquals(result,post(runs,join,200));
+        post(runs,Map.of("requestId",key,"savedQuestionId",save(),"source","WEB","coalesce",true),409);
+        assertEquals(2,get("").size());
+        assertEquals(2,calls.get());
+
+        var again = post(runs,Map.of("requestId",UUID.randomUUID(),"savedQuestionId",saved,"source","WEB","coalesce",true),202);
+        var fresh = UUID.fromString(again.get("id").asText());
+        assertNotEquals(first,fresh);
+        nextCall().complete("new answer");
+        await(fresh,"COMPLETED");
+    }
+
+    private JsonNode branch(UUID run, UUID requestId, int status) throws Exception {
+        return post(URI.create(runs+"/"+run+"/branch"), Map.of("requestId",requestId), status);
+    }
+
+    @Test void onlyCompletedSavedExecutionsCanBranch() throws Exception {
+        boot(1);
+        var interactive = turn(UUID.randomUUID(),"Count chats");
+        nextCall().complete("original answer");
+        await(interactive,"COMPLETED");
+        branch(interactive,UUID.randomUUID(),409);
+        var rerun = RunQuestion.submit(runs,save(),UUID.randomUUID());
+        var gate = nextCall();
+        branch(rerun,UUID.randomUUID(),409);
+        gate.completeExceptionally(new IllegalStateException("offline failure"));
+        await(rerun,"FAILED");
+        branch(rerun,UUID.randomUUID(),409);
+        assertEquals(2,get("").size());
+    }
+
+    @Test void clarifiedRerunKeepsItsOwnMeaningAndFormattingAcrossBranchRetries() throws Exception {
+        boot(1);
+        var store = server.getBean(RunStore.class);
+        var original = UUID.randomUUID();
+        var saved = store.save(original,"Response time?");
+        var id = RunQuestion.submit(runs,saved.id(),UUID.randomUUID());
+        tool("ask_user",Map.of("question","Which response?","options",List.of("Human","Bot")));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var joined = post(runs,Map.of("requestId",UUID.randomUUID(),"source","WEB",
+            "savedQuestionId",saved.id(),"coalesce",true),200);
+        assertEquals(id.toString(),joined.get("id").asText());
+        store.memory.remember(original,"format","later change");
+        var pending = store.memory.pending(id);
+        contexts.clear();
+        post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",pending.callId(),"answer","Human"),202);
+        nextCall().complete("Human response");
+        await(id,"COMPLETED");
+        assertFalse(contexts.remove().contains("later change"));
+        var key = UUID.randomUUID();
+        UUID copy;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> branch(id,key,200));
+            var second = branch(id,key,200);
+            assertEquals(first.get(5,SECONDS),second);
+            copy = UUID.fromString(second.get("chatId").asText());
+        }
+        assertEquals(2,store.history().size());
+        assertTrue(store.chat(original).turns().isEmpty());
+        var inherited = store.chat(copy).turns().getFirst();
+        assertNotEquals(inherited.id(),id);
+        assertEquals(store.snapshot(id).trace(),store.snapshot(inherited.id()).trace());
+        assertFalse(store.snapshot(inherited.id()).trace().isEmpty());
+        assertTrue(store.chat(copy).preferences().isEmpty());
+        assertTrue(store.memory.context(inherited).contains("Which response? → Human"));
+        var other = RunQuestion.submit(runs,saved.id(),UUID.randomUUID());
+        nextCall().complete("Another result");
+        await(other,"COMPLETED");
+        branch(other,key,409);
+        assertEquals(3,store.history().size());
+    }
+
+    @Test void branchRestoresEarlierTurnsWithFreshAnswerAndIndependentMemory() throws Exception {
+        boot(1);
+        var store = server.getBean(RunStore.class);
+        store.db.update("INSERT INTO datasets VALUES('shop','Shop')");
+        var chat = UUID.fromString(post(runs.resolve("datasets/shop/chats"),Map.of(),200).get("chatId").asText());
+        var limits = settings();
+        var values = limits.withObject("/values").put("compactTokens",8000);
+        post(runs.resolve("settings"),Map.of("version",limits.get("version"),"values",values),200);
+
+        // Save Q5 only after the conversation has advanced to Q10.
+        var original = new ArrayList<UUID>();
+        for (int i=1; i<=10; i++) {
+            if (i==3) {
+                var failed = turn(chat,"discarded request");
+                nextCall().completeExceptionally(new IllegalStateException("offline failure"));
+                await(failed,"FAILED");
+            }
+            var id = turn(chat,"Q"+i);
+            original.add(id);
+            if (i==5 || i==6) {
+                tool("save_preference",Map.of("key","definition","value",i==5 ? "active means listed" : "active means sold"));
+                nextCall().complete("remember");
+            }
+            nextCall().complete("original answer "+i);
+            await(id,"COMPLETED");
+        }
+        var saved = post(runs.resolve("questions"),Map.of("runId",original.get(4),"chatId",chat,"question","Q5"),200);
+        var questions = client.send(HttpRequest.newBuilder(runs.resolve("questions")).GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(original.get(4).toString(),json.readTree(questions.body()).at("/0/runId").asText());
+        store.memory.remember(chat,"format","short tables");
+        contexts.clear();
+        var rerun = RunQuestion.submit(runs,UUID.fromString(saved.get("id").asText()),UUID.randomUUID());
+        var gate = nextCall();
+        var prompt = contexts.remove();
+        assertTrue(prompt.contains("active means listed") && prompt.contains("short tables"),prompt);
+        assertFalse(prompt.contains("active means sold") || prompt.contains("original answer"),prompt);
+        store.memory.remember(chat,"format","verbose paragraphs");
+        gate.complete("fresh fifth answer");
+        await(rerun,"COMPLETED");
+        var before = store.chat(chat);
+        assertTrue(before.turns().stream().noneMatch(r -> r.savedQuestionId()!=null));
+        int callCount = calls.get();
+        var key = UUID.randomUUID();
+        var created = branch(rerun,key,200);
+        var copy = UUID.fromString(created.get("chatId").asText());
+        assertNotEquals(chat,copy);
+        assertEquals("shop",created.get("datasetId").asText());
+        server.close();
+        boot(1);
+        store = server.getBean(RunStore.class);
+        assertEquals(created,branch(rerun,key,200));
+        assertEquals(callCount,calls.get());
+        assertEquals("shop",store.memory.dataset(copy));
+        var fork = store.chat(copy);
+        assertEquals(store.snapshot(original.getFirst()).trace(),store.snapshot(fork.turns().getFirst().id()).trace());
+        assertEquals(store.snapshot(rerun).trace(),store.snapshot(fork.turns().getLast().id()).trace());
+        assertEquals(Map.of("format","short tables"),fork.preferences());
+        assertEquals(List.of("Q1","Q2","Q3","Q4","Q5"),fork.turns().stream().map(RunStore.Run::question).toList());
+        assertEquals(List.of("original answer 1","original answer 2","original answer 3","original answer 4","fresh fifth answer"),
+            fork.turns().stream().map(RunStore.Run::answer).toList());
+
+        contexts.clear();
+        var follow = turn(copy,"What about tomorrow?");
+        tool("save_preference",Map.of("key","format","value","bullet points"));
+        nextCall().complete("remember");
+        nextCall().complete("branch reply");
+        await(follow,"COMPLETED");
+        var input = contexts.remove();
+        for (String expected : List.of("original answer 1","original answer 4","fresh fifth answer","active means listed","short tables"))
+            assertTrue(input.contains(expected),input);
+        for (String excluded : List.of("discarded request","original answer 5","original answer 6","original answer 10",
+                "active means sold","verbose paragraphs"))
+            assertFalse(input.contains(excluded),input);
+        assertEquals("bullet points",store.memory.preferences(copy).get("format"));
+        assertEquals(before,store.chat(chat));
+    }
+
     @Test void ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes() {
         var store = new RunStore(dir.resolve("state.db").toString());
         var chat = UUID.randomUUID();

@@ -14,11 +14,17 @@ import static org.springframework.http.HttpStatus.*;
 
 final class RunStore {
     enum Source { WEB, CLI }
-    record Request(UUID requestId, UUID chatId, String question, UUID savedQuestionId, Source source) {}
+    record Request(UUID requestId, UUID chatId, String question, UUID savedQuestionId, Source source,
+                   Boolean coalesce) {
+        Request(UUID requestId, UUID chatId, String question, UUID savedQuestionId, Source source) {
+            this(requestId, chatId, question, savedQuestionId, source, false);
+        }
+    }
     record Run(UUID id, UUID requestId, UUID chatId, String question, UUID savedQuestionId,
                Source source, String status, String createdAt, String startedAt, String finishedAt,
                String answer, String error) {}
-    record Question(UUID id, UUID chatId, String text) {}
+    record Question(UUID id, UUID chatId, String text, UUID runId) {}
+    record Binding(UUID chatId, String datasetId, UUID branchRunId) {}
     static final class Busy extends ResponseStatusException {
         final String activeRunId;
         Busy(String id) {
@@ -56,6 +62,11 @@ final class RunStore {
             CREATE UNIQUE INDEX IF NOT EXISTS active_chat ON runs(chat)
             WHERE saved IS NULL AND status IN ('QUEUED','RUNNING','WAITING_FOR_USER')
             """);
+        db.execute("CREATE TABLE IF NOT EXISTS joined_requests(request TEXT PRIMARY KEY, run TEXT NOT NULL)");
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS branches(
+              request TEXT PRIMARY KEY, run TEXT NOT NULL, chat TEXT UNIQUE NOT NULL)
+            """);
         // Single-instance deployment. Recovery completes before accepting submissions.
         db.update("""
             UPDATE runs SET status='INTERRUPTED',finished=?,error='Service restarted. Retry as a new run.'
@@ -71,18 +82,31 @@ final class RunStore {
 
     Question save(UUID chat, String text, UUID sourceRun) {
         if (chat == null || text == null || text.isBlank()) throw new ResponseStatusException(BAD_REQUEST);
-        var q = new Question(UUID.randomUUID(), chat, Memory.clean(text));
+        var q = new Question(UUID.randomUUID(), chat, Memory.clean(text), sourceRun);
         transaction.executeWithoutResult(t -> {
             db.update("INSERT INTO questions VALUES(?,?,?)", q.id().toString(), chat.toString(), q.text());
-            memory.capture(q, sourceRun);
+            memory.capture(q);
         });
         return q;
     }
 
+    private static final String QUESTIONS = """
+        SELECT q.id,q.chat,q.question,o.run FROM questions q LEFT JOIN saved_origins o ON o.saved=q.id
+        """;
+
+    private static Question question(ResultSet r, int row) throws SQLException {
+        var origin = r.getString("run");
+        return new Question(UUID.fromString(r.getString("id")), UUID.fromString(r.getString("chat")),
+            r.getString("question"), origin == null ? null : UUID.fromString(origin));
+    }
+
+    List<Question> questions() {
+        return db.query(QUESTIONS + " ORDER BY q.rowid DESC", RunStore::question);
+    }
+
     private Question question(UUID id) {
-        return db.query("SELECT * FROM questions WHERE id=?", (r,i) ->
-            new Question(id, UUID.fromString(r.getString("chat")), r.getString("question")),
-            id.toString()).stream().findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
+        return db.query(QUESTIONS + " WHERE q.id=?", RunStore::question, id.toString())
+            .stream().findFirst().orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
     }
 
     Accepted accept(Request req) {
@@ -91,21 +115,32 @@ final class RunStore {
         var saved = req.savedQuestionId();
         if (saved != null && (req.chatId() != null || req.question() != null))
             throw new ResponseStatusException(BAD_REQUEST);
-        var q = saved == null ? new Question(null, req.chatId(), Memory.clean(req.question())) : question(saved);
+        var q = saved == null ? new Question(null, req.chatId(), Memory.clean(req.question()), null) : question(saved);
         if (q.chatId() == null || q.text() == null || q.text().isBlank())
             throw new ResponseStatusException(BAD_REQUEST);
         // First transactional statement acquires the SQLite writer lock. Check the
         // UUID before the busy-chat constraint, even when retrying a finished turn.
         return transaction.execute(tx -> {
+            String key = req.requestId().toString();
+            // A second web tab can race the first. Remember its key as an alias,
+            // so retrying it after completion still returns the same result.
+            if (saved != null && Boolean.TRUE.equals(req.coalesce())) {
+                db.update("""
+                    INSERT OR IGNORE INTO joined_requests(request,run)
+                    SELECT ?,id FROM runs WHERE saved=? AND status IN ('QUEUED','RUNNING','WAITING_FOR_USER')
+                    AND NOT EXISTS(SELECT 1 FROM runs WHERE request=?) ORDER BY rowid DESC LIMIT 1
+                    """, key, saved.toString(), key);
+            }
             int inserted = db.update("""
                 INSERT INTO runs(id,request,chat,question,saved,source,status,created)
                 SELECT ?,?,?,?,?,?,'QUEUED',? WHERE NOT EXISTS(SELECT 1 FROM runs WHERE request=?)
+                AND NOT EXISTS(SELECT 1 FROM joined_requests WHERE request=?)
                 ON CONFLICT DO NOTHING
-                """, UUID.randomUUID().toString(), req.requestId().toString(), q.chatId().toString(),
-                q.text(), saved == null ? null : saved.toString(), req.source().name(), now(),
-                req.requestId().toString());
-            Run run = db.query("SELECT * FROM runs WHERE request=?", RunStore::map,
-                req.requestId().toString()).stream().findFirst().orElseThrow(() ->
+                """, UUID.randomUUID().toString(), key, q.chatId().toString(),
+                q.text(), saved == null ? null : saved.toString(), req.source().name(), now(), key, key);
+            Run run = db.query("""
+                SELECT * FROM runs WHERE request=? OR id=(SELECT run FROM joined_requests WHERE request=?)
+                """, RunStore::map, key, key).stream().findFirst().orElseThrow(() ->
                     new Busy(db.queryForObject("""
                         SELECT id FROM runs WHERE chat=? AND saved IS NULL
                         AND status IN ('QUEUED','RUNNING','WAITING_FOR_USER')
@@ -128,7 +163,56 @@ final class RunStore {
 
     Memory.Chat chat(UUID id) {
         return new Memory.Chat(id, memory.preferences(id), db.query(
-            "SELECT * FROM runs WHERE chat=? ORDER BY rowid", RunStore::map, id.toString()),memory.summary(id));
+            "SELECT * FROM runs WHERE chat=? AND saved IS NULL ORDER BY rowid",
+            RunStore::map, id.toString()), memory.summary(id));
+    }
+
+    Binding branch(UUID id, UUID request) {
+        if (request == null) throw new ResponseStatusException(BAD_REQUEST);
+        return transaction.execute(tx -> {
+            // Reserve a single target under the SQLite writer lock. Validation
+            // failures roll back both the reservation and any copied turns.
+            UUID chat = UUID.randomUUID();
+            int created = db.update("INSERT OR IGNORE INTO branches(request,run,chat) VALUES(?,?,?)",
+                request.toString(), id.toString(), chat.toString());
+            if (created == 0) {
+                var existing = db.queryForList("SELECT chat FROM branches WHERE request=? AND run=?",
+                    String.class, request.toString(), id.toString());
+                if (existing.isEmpty()) throw new ResponseStatusException(CONFLICT, "Branch request ID reused");
+                UUID previous = UUID.fromString(existing.getFirst());
+                return new Binding(previous, memory.dataset(previous), id);
+            }
+
+            Run selected = get(id);
+            if (selected.savedQuestionId() == null || !selected.status().equals("COMPLETED"))
+                throw new ResponseStatusException(CONFLICT, "Choose a completed saved run");
+            Question saved = question(selected.savedQuestionId());
+            String dataset = memory.dataset(saved.chatId());
+            db.update("INSERT INTO bindings(chat,dataset) VALUES(?,?)", chat.toString(), dataset);
+            db.update("INSERT INTO preferences SELECT ?,name,value FROM run_preferences WHERE run=?",
+                chat.toString(), id.toString());
+
+            // Only the exact original turn defines the boundary. Text-only
+            // saves have no baseline. Never infer one by matching question text.
+            if (saved.runId() != null) {
+                var prefix = db.queryForList("""
+                    SELECT id FROM runs WHERE chat=? AND saved IS NULL AND status='COMPLETED'
+                    AND rowid < (SELECT rowid FROM runs WHERE id=?) ORDER BY rowid
+                    """, String.class, saved.chatId().toString(), saved.runId().toString());
+                for (var earlier : prefix) copyTurn(chat, UUID.fromString(earlier), null);
+            }
+            copyTurn(chat, id, saved);
+            return new Binding(chat, dataset, id);
+        });
+    }
+
+    private void copyTurn(UUID chat, UUID from, Question replacement) {
+        UUID copy = UUID.randomUUID();
+        db.update("""
+            INSERT INTO runs(id,request,chat,question,source,status,created,started,finished,answer)
+            SELECT ?,?,?,question,source,status,created,started,finished,answer FROM runs WHERE id=?
+            """, copy.toString(), UUID.randomUUID().toString(), chat.toString(), from.toString());
+        memory.inherit(copy, from, replacement);
     }
 
     Memory.Snapshot snapshot(UUID id) {
@@ -149,8 +233,11 @@ final class RunStore {
     }
 
     boolean start(UUID id) {
-        return db.update("UPDATE runs SET status='RUNNING', started=coalesce(started,?) WHERE id=? AND status='QUEUED'",
-            now(), id.toString()) == 1;
+        return transaction.execute(tx -> {
+            memory.snapshotPreferences(id);
+            return db.update("UPDATE runs SET status='RUNNING', started=coalesce(started,?) WHERE id=? AND status='QUEUED'",
+                now(), id.toString()) == 1;
+        });
     }
 
     void finish(UUID id, String answer, String error) {

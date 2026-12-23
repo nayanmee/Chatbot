@@ -10,9 +10,11 @@ import gfm from "remark-gfm";
 import {
   Database,
   Plus,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  GitBranch,
   ChartNoAxesColumn,
   Clock,
   Target,
@@ -72,7 +74,7 @@ type Run = {
   source: string;
   savedQuestionId?: string;
 };
-type Question = { id: string; chatId: string; text: string };
+type Question = { id: string; chatId: string; text: string; runId?: string };
 type Span = {
   seq: number;
   name: string;
@@ -94,10 +96,16 @@ function Result({
   item,
   save,
   reload,
+  label,
+  branch,
+  branching,
 }: {
   item: Run;
-  save: (r: Run) => void;
+  save?: (r: Run) => void;
   reload: () => void;
+  label?: string;
+  branch?: (r: Run) => void;
+  branching?: boolean;
 }) {
   const [snap, set] = useState<Snapshot>(),
     [err, error] = useState(""),
@@ -152,13 +160,16 @@ function Result({
     ...trace.map((t) => (t.ended ?? Date.now()) - t.started),
   );
   return (
-    <article>
-      <div className="bubble">{r.question}</div>
+    <article
+      className={
+        label ? (r.savedQuestionId ? "saved-run" : "original-run") : undefined
+      }
+    >
+      {!label && <div className="bubble">{r.question}</div>}
       <div className="byline">
-        <StrandMark /> Strand
+        <StrandMark /> {label || "Strand"}
         <small>
-          {r.source === "CLI" ? "CLI" : "Web"}
-          {r.savedQuestionId ? " · Saved run" : ""} ·{" "}
+          {r.source === "CLI" ? "CLI" : "Web"} ·{" "}
           {new Date(r.createdAt).toLocaleString()} ·{" "}
           {r.status.toLowerCase().replaceAll("_", " ")}
         </small>
@@ -211,15 +222,22 @@ function Result({
       )}
       {err && <p>{err}</p>}
       <div className="actions">
-        {r.answer && !r.savedQuestionId && (
+        {r.answer && save && (
           <button onClick={() => save(r)}>
             <Bookmark /> Save question
+          </button>
+        )}
+        {r.status === "COMPLETED" && branch && (
+          <button disabled={branching} onClick={() => branch(r)}>
+            <GitBranch />{" "}
+            {branching ? "Creating chat…" : "Continue in new chat"}
           </button>
         )}
       </div>
       <details>
         <summary>
-          <Activity /> Execution details · {trace.length} steps
+          <Activity /> Execution details · {trace.length}{" "}
+          {trace.length === 1 ? "step" : "steps"}
         </summary>
         {trace.map((t) => (
           <details className="step" key={t.seq}>
@@ -247,7 +265,7 @@ function Result({
     </article>
   );
 }
-type Binding = { chatId: string; datasetId: string };
+type Binding = { chatId: string; datasetId: string; branchRunId?: string };
 type Dataset = { id: string; name: string };
 
 // SQLite uploads are independent snapshots, even with the same filename.
@@ -315,17 +333,22 @@ function DatasetSwitch({
   );
 }
 
-type View = { ds: string; chat: string; slot: string };
-const viewFor = (ds: string, chat = ""): View => ({
+type View = { ds: string; chat: string; slot: string; savedId?: string };
+const viewFor = (ds: string, chat = "", savedId = ""): View => ({
   ds,
   chat,
-  slot: chat || crypto.randomUUID(),
+  savedId,
+  slot: savedId ? "saved:" + savedId : chat || crypto.randomUUID(),
 });
 function App() {
   const [view, navigate] = useState(() =>
-    viewFor(localStorage.datasetId || "support", localStorage.chatId || ""),
+    viewFor(
+      localStorage.datasetId || "support",
+      localStorage.chatId,
+      localStorage.savedQuestionId,
+    ),
   );
-  const { ds, chat, slot } = view;
+  const { ds, chat, slot, savedId } = view;
   // Keep one tab-local draft slot per chat, stable across initial binding.
   // Switching datasets restores the last selected chat in that dataset.
   const selected = useRef(new Map<string, View>()),
@@ -333,6 +356,7 @@ function App() {
     revision = useRef(0),
     [created, setCreated] = useState<Record<string, View>>({}),
     pending = useRef(new Map<string, { payload: string; key: string }>()),
+    inFlight = useRef(new Set<string>()),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
     [working, setWorking] = useState<Set<string>>(new Set()),
     [schema, toggle] = useState(false),
@@ -346,7 +370,8 @@ function App() {
     setDrafts((old) => ({ ...old, [slot]: value }));
   const file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
-    bottom = useRef<HTMLDivElement>(null);
+    bottom = useRef<HTMLDivElement>(null),
+    workspace = useRef<HTMLElement>(null);
   const { data: datasets = [], isError } = useQuery<Dataset[]>({
     queryKey: ["datasets"],
     queryFn: () => api("datasets"),
@@ -376,17 +401,38 @@ function App() {
     queryFn: () => api("runs"),
     refetchInterval: 5000,
   });
-  const { data: questions = [] } = useQuery<Question[]>({
+  const {
+    data: questions = [],
+    isLoading: fetchingQuestions,
+    isError: questionError,
+  } = useQuery<Question[]>({
     queryKey: ["questions"],
     queryFn: () => api("questions"),
+    refetchInterval: 5000,
   });
   // Unknown bindings must never be guessed, even for the demo dataset.
   const owners = new Map(bindings.map((b) => [b.chatId, b.datasetId]));
   const belongs = (id: string) => (owners.get(id) ?? created[id]?.ds) === ds;
-  const runs = all.filter((r) => belongs(r.chatId)),
+  const runs = all.filter((r) => !r.savedQuestionId && belongs(r.chatId)),
     turns = runs.filter((r) => r.chatId === chat).reverse(),
-    saved = questions.filter((q) => belongs(q.chatId));
+    saved = questions.filter((q) => belongs(q.chatId)),
+    question = saved.find((q) => q.id === savedId && q.chatId === chat),
+    executions = question
+      ? all.filter((r) => r.savedQuestionId === question.id)
+      : [],
+    original = question && turns.find((r) => r.id === question.runId);
+  const busySaved = new Set(
+    all
+      .filter((r) => r.savedQuestionId && active(r))
+      .map((r) => r.savedQuestionId),
+  );
+  const running = (id: string) =>
+    working.has("rerun:" + id) || busySaved.has(id);
+  // Newest chats first, titled with their first prompt or the selected rerun.
+  const titles = new Map(runs.map((r) => [r.chatId, r.question]));
+  const branches = new Map(bindings.map((b) => [b.chatId, b.branchRunId]));
   const blocked =
+    !!savedId ||
     working.has(slot) ||
     fetchingBindings ||
     isLoading ||
@@ -394,7 +440,7 @@ function App() {
     historyError ||
     !datasets.some((d) => d.id === ds) ||
     (!!chat && !belongs(chat)) ||
-    turns.some((r) => active(r) && !r.savedQuestionId);
+    turns.some(active);
   const reload = () => client.invalidateQueries({ queryKey: ["runs"] });
   function open(next = viewFor(ds), connectedFile = "") {
     revision.current++;
@@ -403,6 +449,7 @@ function App() {
     selected.current.set(next.ds, next);
     localStorage.chatId = next.chat;
     localStorage.datasetId = next.ds;
+    localStorage.savedQuestionId = next.savedId || "";
     navigate(next);
     setTransfer(connectedFile);
     note("");
@@ -411,6 +458,10 @@ function App() {
   }
   function openChat(id: string) {
     open(created[id] ?? viewFor(ds, id));
+  }
+  function openSaved(q: Question) {
+    open(viewFor(ds, q.chatId, q.id));
+    workspace.current?.scrollTo(0, 0);
   }
   function newChat() {
     open();
@@ -443,12 +494,27 @@ function App() {
     if (revision.current) return;
     if (datasets.length && !datasets.some((d) => d.id === ds))
       open(viewFor("support"));
-    else if (chat && !fetchingBindings && !bindingError && !belongs(chat))
-      open(viewFor(ds));
-  }, [datasets, bindings, fetchingBindings, bindingError, chat, ds, created]);
+    else if (!fetchingBindings && !bindingError) {
+      if (chat && !belongs(chat)) open(viewFor(ds));
+      else if (savedId && !fetchingQuestions && !questionError && !question)
+        open(viewFor(ds, chat));
+    }
+  }, [
+    datasets,
+    bindings,
+    fetchingBindings,
+    bindingError,
+    chat,
+    ds,
+    created,
+    savedId,
+    fetchingQuestions,
+    questionError,
+    question,
+  ]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
-  }, [chat, turns.length, turns.at(-1)?.status]);
+  }, [chat, savedId, turns.length, turns.at(-1)?.status]);
 
   // Lock only the operation that started. Navigation invalidates its right to
   // change the foreground view, but its server-side work always continues.
@@ -456,27 +522,58 @@ function App() {
     key: string,
     fn: (current: () => boolean) => Promise<void>,
   ) {
-    if (working.has(key)) return;
+    if (inFlight.current.has(key)) return;
     const started = revision.current;
     const current = () => revision.current === started;
-    setWorking((old) => new Set(old).add(key));
+    inFlight.current.add(key);
+    setWorking(new Set(inFlight.current));
     note("");
     try {
       await fn(current);
     } catch (e) {
       if (current()) note(e instanceof Error ? e.message : String(e));
     } finally {
-      setWorking((old) => {
-        const next = new Set(old);
-        next.delete(key);
-        return next;
-      });
+      inFlight.current.delete(key);
+      setWorking(new Set(inFlight.current));
     }
+  }
+  async function postOnce(action: string, path: string, body: object) {
+    // Retain the key on a lost response so a retry recovers the same run or chat.
+    const payload = JSON.stringify(body);
+    let attempt = pending.current.get(action);
+    if (attempt?.payload !== payload) {
+      attempt = { payload, key: crypto.randomUUID() };
+      pending.current.set(action, attempt);
+    }
+    const result = await api(path, { ...body, requestId: attempt.key });
+    pending.current.delete(action);
+    return result;
+  }
+  function branch(run: Run) {
+    const action = "branch:" + run.id;
+    act(action, async (current) => {
+      const binding: Binding = await postOnce(
+        action,
+        "runs/" + run.id + "/branch",
+        {},
+      );
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["bindings"] }),
+        reload(),
+      ]);
+      if (current()) {
+        open(viewFor(binding.datasetId, binding.chatId));
+        requestAnimationFrame(() => input.current?.focus());
+      }
+    });
   }
   function submit(q?: Question) {
     if (!q && (blocked || !text.trim())) return;
     const action = q ? "rerun:" + q.id : slot;
-    if (q) openChat(q.chatId);
+    if (q) {
+      openSaved(q);
+      if (running(q.id) || isLoading || historyError) return;
+    }
     act(action, async () => {
       let id = q?.chatId || chat;
       if (!id) {
@@ -493,16 +590,9 @@ function App() {
           selected.current.set(ds, bound);
       }
       const body = q
-        ? { savedQuestionId: q.id }
+        ? { savedQuestionId: q.id, coalesce: true }
         : { chatId: id, question: text.trim() };
-      const payload = JSON.stringify(body);
-      let attempt = pending.current.get(action);
-      if (attempt?.payload !== payload) {
-        attempt = { payload, key: crypto.randomUUID() };
-        pending.current.set(action, attempt);
-      }
-      await api("runs", { ...body, source: "WEB", requestId: attempt.key });
-      pending.current.delete(action);
+      await postOnce(action, "runs", { ...body, source: "WEB" });
       if (!q)
         setDrafts((old) => {
           if (old[slot] !== text) return old;
@@ -574,15 +664,26 @@ function App() {
         {saved.map((q) => (
           <div key={q.id} className="row">
             <button
-              disabled={working.has("rerun:" + q.id)}
+              className={savedId === q.id ? "selected" : ""}
               title={q.text}
-              onClick={() => submit(q)}
+              onClick={() => openSaved(q)}
             >
-              <Play />
+              <Bookmark />
               <span>{q.text}</span>
             </button>
             <button
+              aria-label="Run saved question"
+              title={
+                running(q.id) ? "View run in progress" : "Run saved question"
+              }
+              disabled={isLoading || historyError}
+              onClick={() => submit(q)}
+            >
+              {running(q.id) ? <Activity /> : <Play />}
+            </button>
+            <button
               title="Copy ID for CLI"
+              aria-label="Copy ID for CLI"
               onClick={() => {
                 navigator.clipboard.writeText(q.id);
                 note("Question ID copied");
@@ -594,17 +695,28 @@ function App() {
         ))}
         <h4>Chat history</h4>
         {runs.length === 0 && <small>Your chats will appear here.</small>}
-        {[...new Set(runs.map((r) => r.chatId))].map((id) => (
-          <button
-            key={id}
-            className={chat === id ? "selected" : ""}
-            title={runs.findLast((r) => r.chatId === id)?.question}
-            onClick={() => openChat(id)}
-          >
-            <MessageSquare />
-            <span>{runs.findLast((r) => r.chatId === id)?.question}</span>
-          </button>
-        ))}
+        {[...titles].map(([id, firstPrompt]) => {
+          const branchId = branches.get(id);
+          const title =
+            (branchId && all.find((r) => r.id === branchId)?.question) ||
+            firstPrompt;
+          return (
+            <button
+              key={id}
+              className={!savedId && chat === id ? "selected" : ""}
+              title={title}
+              onClick={() => openChat(id)}
+            >
+              {branchId ? (
+                <GitBranch aria-label="Branched chat" />
+              ) : (
+                <MessageSquare />
+              )}
+              <span>{title}</span>
+              {branchId && <code>{id.slice(0, 4)}</code>}
+            </button>
+          );
+        })}
         <div className="foot">
           <button
             aria-label="Settings"
@@ -627,7 +739,7 @@ function App() {
           </button>
         </div>
       </aside>
-      <main>
+      <main ref={workspace}>
         <header>
           <button
             className="hamb"
@@ -695,7 +807,11 @@ function App() {
             }}
           />
         </header>
-        {(notice || isError || bindingError || historyError) && (
+        {(notice ||
+          isError ||
+          bindingError ||
+          historyError ||
+          questionError) && (
           <button
             className="notice"
             aria-live="polite"
@@ -705,104 +821,179 @@ function App() {
             <X />
           </button>
         )}
-        <section className={turns.length ? "thread" : "empty"}>
-          {(!turns.length || connecting) && (
-            <div className="intro">
-              <StrandArt file={transfer} />
-              <h1>
-                {connecting ? "Connecting" : "Ask your data"}
-                <em>{connecting ? "…" : "."}</em>
-              </h1>
-              <p aria-live="polite">
-                {connecting ? (
+        {savedId ? (
+          <section
+            className="thread saved-view"
+            aria-label="Saved question history"
+          >
+            <div className="saved-toolbar">
+              <button onClick={() => openChat(chat)}>
+                <ArrowLeft /> Back to chat
+              </button>
+              <button
+                className="primary"
+                aria-label="Run again"
+                disabled={
+                  !question || isLoading || historyError || running(savedId)
+                }
+                onClick={() => question && submit(question)}
+              >
+                {running(savedId) ? (
                   <>
-                    Adding <strong>{transfer}</strong> to your datasets
+                    <Activity /> In progress
                   </>
                 ) : (
                   <>
-                    Explore <strong>{name}</strong> in plain language.
+                    <Play /> Run again
                   </>
                 )}
-              </p>
-            </div>
-          )}
-          {turns.map((r) => (
-            <Result
-              key={r.id}
-              item={r}
-              reload={reload}
-              save={(run) =>
-                act("save:" + run.id, async (current) => {
-                  await api("questions", {
-                    runId: run.id,
-                    chatId: run.chatId,
-                    question: run.question,
-                  });
-                  await client.invalidateQueries({ queryKey: ["questions"] });
-                  if (current()) note("Question saved");
-                })
-              }
-            />
-          ))}
-          <div ref={bottom} style={{ scrollMarginBottom: 170 }} />
-        </section>
-        <div className="composer">
-          <textarea
-            ref={input}
-            aria-label="Ask your data"
-            disabled={blocked}
-            value={text}
-            onChange={(e) => type(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder={
-              blocked
-                ? "Working on this chat…"
-                : "Ask a question about your data…"
-            }
-          />
-          <div>
-            <small title={name}>
-              <i className={dataset && !isError ? "connected" : ""} />
-              <span>{name}</span>
-            </small>
-            <button
-              disabled={blocked || !text.trim()}
-              className="send"
-              aria-label="Send question"
-              onClick={() => submit()}
-            >
-              <ArrowUp />
-            </button>
-          </div>
-        </div>
-        {!turns.length && (
-          <div className="ideas">
-            {prompts.map(({ label, icon: Icon, text = label }) => (
-              <button
-                key={label}
-                title={text}
-                onClick={() => {
-                  type(text);
-                  input.current?.focus();
-                }}
-              >
-                <span>
-                  <Icon />
-                  <ArrowUpRight />
-                </span>
-                {label}
               </button>
-            ))}
-          </div>
+            </div>
+            {question && (
+              <>
+                <small>
+                  <Bookmark /> Saved question
+                </small>
+                <h1>{question.text}</h1>
+                {!question.runId && (
+                  <p>
+                    This question has no linked original answer. A new chat
+                    will start with just the selected result.
+                  </p>
+                )}
+                {executions.map((run, i) => (
+                  <Result
+                    key={run.id}
+                    item={run}
+                    label={"Run " + (executions.length - i)}
+                    reload={reload}
+                    branch={branch}
+                    branching={working.has("branch:" + run.id)}
+                  />
+                ))}
+                {original && (
+                  <Result
+                    key={original.id}
+                    item={original}
+                    label="Original answer"
+                    reload={reload}
+                  />
+                )}
+                {!isLoading &&
+                  !historyError &&
+                  !original &&
+                  !executions.length && (
+                    <p>
+                      No runs yet. Run this question to see its answer here.
+                    </p>
+                  )}
+              </>
+            )}
+          </section>
+        ) : (
+          <>
+            <section className={turns.length ? "thread" : "empty"}>
+              {(!turns.length || connecting) && (
+                <div className="intro">
+                  <StrandArt file={transfer} />
+                  <h1>
+                    {connecting ? "Connecting" : "Ask your data"}
+                    <em>{connecting ? "…" : "."}</em>
+                  </h1>
+                  <p aria-live="polite">
+                    {connecting ? (
+                      <>
+                        Adding <strong>{transfer}</strong> to your datasets
+                      </>
+                    ) : (
+                      <>
+                        Explore <strong>{name}</strong> in plain language.
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+              {turns.map((r) => (
+                <Result
+                  key={r.id}
+                  item={r}
+                  reload={reload}
+                  save={(run) =>
+                    act("save:" + run.id, async (current) => {
+                      await api("questions", {
+                        runId: run.id,
+                        chatId: run.chatId,
+                        question: run.question,
+                      });
+                      await client.invalidateQueries({
+                        queryKey: ["questions"],
+                      });
+                      if (current()) note("Question saved");
+                    })
+                  }
+                />
+              ))}
+              <div ref={bottom} style={{ scrollMarginBottom: 170 }} />
+            </section>
+            <div className="composer">
+              <textarea
+                ref={input}
+                aria-label="Ask your data"
+                disabled={blocked}
+                value={text}
+                onChange={(e) => type(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+                placeholder={
+                  blocked
+                    ? "Working on this chat…"
+                    : "Ask a question about your data…"
+                }
+              />
+              <div>
+                <small title={name}>
+                  <i className={dataset && !isError ? "connected" : ""} />
+                  <span>{name}</span>
+                </small>
+                <button
+                  disabled={blocked || !text.trim()}
+                  className="send"
+                  aria-label="Send question"
+                  onClick={() => submit()}
+                >
+                  <ArrowUp />
+                </button>
+              </div>
+            </div>
+            {!turns.length && (
+              <div className="ideas">
+                {prompts.map(({ label, icon: Icon, text = label }) => (
+                  <button
+                    key={label}
+                    title={text}
+                    onClick={() => {
+                      type(text);
+                      input.current?.focus();
+                    }}
+                  >
+                    <span>
+                      <Icon />
+                      <ArrowUpRight />
+                    </span>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </main>
       {settingsOpen && (

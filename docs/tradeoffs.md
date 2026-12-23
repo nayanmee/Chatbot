@@ -5,6 +5,8 @@
 | Restore chats from backend history alone | No browser storage or local state reconciliation | A crash before acknowledgement can lose the request UUID. See below. |
 | One active interactive turn per chat | Concurrent tabs cannot overlap conversation turns | A second turn must wait or use another chat. |
 | Independent saved runs | Concurrent requests can share a saved question without changing chat memory | Each run needs isolated context and clarification routing. |
+| Reopen active saved runs in the web UI | Avoid accidental duplicate model calls across tabs | The server retains joined request UUIDs for retries. |
+| Branch only on explicit follow-up | Preserve the original conversation and let each result evolve independently | Copying earlier turns costs storage proportional to the prefix. Traces stay shared. |
 | Interrupt all unfinished runs on restart | Predictable recovery without automatic replay | Even queued runs need manual retry. A previous model call may already have been billed. |
 | Global startup update | One transaction, no ownership tracking | Unsafe with overlapping instances. A starting instance could mark another instance’s live runs interrupted. |
 | In-process executor | Simple local deployment | A backend crash also stops execution. |

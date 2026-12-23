@@ -41,8 +41,9 @@
 | Event | Result |
 |---|---|
 | New chat | Independent ADK session. Explicit preferences survive history compaction. |
-| Saved rerun | Original question, dataset and confirmed meanings. Latest source-chat preferences. Query fresh rows. Preserve prior answers. |
-| Same UUID and payload | Same run, including after completion. Proposed conflict response for changed payload. |
+| Saved rerun | Query fresh rows with saved meanings and presentation preferences at run start. Group results in saved history. |
+| Continue in new chat | Copy earlier completed turns, the chosen answer and its preferences once. Future turns belong to the new chat. |
+| Same UUID and payload | Same run, including after completion. Changed input returns 409. |
 | Deliberate rerun | New UUID, new history entry. |
 | Browser or CLI closes | Execution continues. Reload from persisted history. |
 | Backend restart | Interrupt unfinished runs before accepting traffic. No automatic paid replay. Manual retry can incur another charge. |
@@ -69,6 +70,7 @@
 
 - Allow one active interactive turn per chat. Give each deliberate saved execution isolated run context, even for the same saved question. Route clarification by run and tool-call ID.
 - Saved runs never occupy the interactive slot. All runs share the model limiter.
+- Repeated web clicks open the active saved run. Independent CLI/API requests can still run concurrently.
 
 ## Recovery details for LLD
 - Include WAITING_FOR_USER in startup interruption to match the all-unfinished policy.

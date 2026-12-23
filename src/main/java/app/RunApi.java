@@ -92,6 +92,13 @@ final class RunApi implements AutoCloseable {
     @GetMapping("/runs/{id}/snapshot")
     Memory.Snapshot snapshot(@PathVariable("id") UUID id) { return store.snapshot(id); }
 
+    record Branch(UUID requestId) {}
+
+    @PostMapping("/runs/{id}/branch")
+    Binding branch(@PathVariable("id") UUID id, @RequestBody Branch input) {
+        return store.branch(id, input.requestId());
+    }
+
     record Reply(String callId, String answer) {}
 
     @PostMapping("/runs/{id}/reply")
