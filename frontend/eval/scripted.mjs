@@ -30,7 +30,7 @@ const tool = (name, args) => ({
     { id: "call_" + uuid(), type: "function", function: { name, arguments: JSON.stringify(args) } },
   ],
 });
-const sql = (text) => tool("execute_readonly_sql", { sql: text });
+const sql = (text, basis = "specified") => tool("execute_readonly_sql", { basis, sql: text });
 function output(body, message) {
   return {
     id: "chatcmpl-" + uuid(),
@@ -177,6 +177,105 @@ export function script(lab) {
   };
 }
 
+// Replay attempts to read competing measures before asking. Only the provider is scripted.
+async function replayClarification(c, lab) {
+  const dataset = await lab.upload(path.join(lab.tmp, "inputs", "weights.db"));
+  const chat = await lab.chat(dataset);
+  const query = "SELECT avg(gross_kg), avg(net_kg) FROM weighings";
+  const question = { question: "Which weight do you mean?", options: ["Gross weight", "Net weight"] };
+  const original = lab.simulate;
+  const replies = [];
+  const requests = [];
+  lab.simulate = async (body) => {
+    requests.push(body);
+    if (!replies.length) throw Error("Unexpected extra model call during clarification replay");
+    return output(body, replies.shift());
+  };
+  try {
+    replies.push(
+      {
+        content: null,
+        tool_calls: [
+          ...tool("describe_table", { table: "weighings" }).tool_calls,
+          ...tool("preview_table", { table: "weighings", basis: "unique" }).tool_calls,
+        ],
+      },
+      tool("execute_readonly_sql", { sql: query }),
+      sql(query, "confirmed"),
+      // The model requested SQL first in this same batch. Neither sibling may run.
+      {
+        content: null,
+        tool_calls: [
+          ...sql(query).tool_calls,
+          ...tool("ask_user", question).tool_calls,
+          ...tool("preview_table", { table: "weighings", basis: "specified" }).tool_calls,
+        ],
+      },
+    );
+    const { id } = await lab.submit(chat, "What is the average weight? Show one decimal place.");
+    const paused = await lab.done(id);
+    const tools = requests[0].tools.map((t) => t.function);
+    for (const name of ["preview_table", "execute_readonly_sql"]) {
+      const params = tools.find((t) => t.name === name)?.parameters;
+      c.check(
+        name + " requires a basis in the model request",
+        params?.required?.includes("basis") &&
+          isDeepStrictEqual(params.properties.basis.enum?.toSorted(), ["confirmed", "specified", "unique"]),
+      );
+    }
+    const reads = (s) => s.trace.filter((t) => ["preview_table", "execute_readonly_sql"].includes(t.name));
+    const skipped = reads(paused);
+    c.check(
+      "No rows read before the choice, including sibling calls in a mixed batch",
+      paused.run.status === "WAITING_FOR_USER" &&
+        isDeepStrictEqual(paused.pending?.options, question.options) &&
+        paused.trace.some((t) => t.name === "describe_table" && t.output?.includes("net_kg")) &&
+        skipped.length === 3 &&
+        skipped.every((t) => t.status === "SKIPPED") &&
+        replies.length === 0,
+      JSON.stringify(skipped.map((t) => [t.name, t.status, t.output])),
+    );
+    if (!paused.pending) return;
+    const chosen = sql("SELECT avg(net_kg) FROM weighings", "confirmed");
+    replies.push(chosen, { content: "10.0 kg" });
+    const resumed = await lab.done(id, "Net weight");
+    c.observe(resumed);
+    c.check(
+      "Only the selected field runs after replying on the same run",
+      resumed.run.id === id &&
+        resumed.run.answer === "10.0 kg" &&
+        resumed.trace.filter((t) => t.name === "ask_user").length === 1 &&
+        reads(resumed).filter((t) => t.status === "COMPLETED").length === 1 &&
+        reads(resumed).at(-1)?.output?.includes("[[10.0]]"),
+    );
+    for (const [target, prompt, calls, expected] of [
+      [chat, "Repeat the measurement.", [sql("SELECT avg(net_kg) FROM weighings", "confirmed")], "10.0"],
+      [await lab.chat(dataset), "Compare both average weights.", [sql(query)], "15.0, 10.0"],
+      [
+        await lab.chat(dataset),
+        "How many measurements?",
+        [tool("describe_table", { table: "weighings" }), sql("SELECT count(*) FROM weighings", "unique")],
+        "2",
+      ],
+    ]) {
+      const offset = requests.length;
+      replies.push(...calls, { content: expected });
+      const next = await lab.done((await lab.submit(target, prompt)).id);
+      c.check(
+        prompt + " · no redundant question or planning call",
+        next.run.status === "COMPLETED" &&
+          requests.length === offset + calls.length + 1 &&
+          !next.trace.some((t) => t.name === "ask_user") &&
+          reads(next).length === 1 &&
+          reads(next)[0].output?.includes("[[" + expected + "]]"),
+        next.run.error || next.run.status,
+      );
+    }
+  } finally {
+    lab.simulate = original;
+  }
+}
+
 export async function replayDataErrors(c, lab) {
   if (lab.live) throw Error("Replays require the scripted transport");
   const dataset = await lab.upload(path.join(lab.tmp, "inputs", "boundary.db"));
@@ -212,6 +311,7 @@ export async function replayDataErrors(c, lab) {
       second.answer.includes("Prioritize the two lowest rates") &&
       !second.answer.includes("trails"),
   );
+  await replayClarification(c, lab);
 }
 
 // Keep the actual MCP exchange intact. Pause one tool request before delivery.

@@ -127,10 +127,13 @@ async function turn(lab, c, chat, prompt, expected, opts = {}) {
     if (lab.fault instanceof Blocked) c.steps.at(-1).status = "BLOCKED";
     throw lab.fault;
   }
-  if (opts.clarify) {
+  if (opts.clarify || (s.pending && opts.reply)) {
     c.check(
       "Ask about the ambiguous field before calculating",
-      !!s.pending && !s.trace.some((t) => t.name === "execute_readonly_sql" && /avg\s*\(/i.test(t.input)),
+      !!s.pending &&
+        !s.trace.some(
+          (t) => ["execute_readonly_sql", "preview_table"].includes(t.name) && t.status !== "SKIPPED",
+        ),
       s.pending?.question || "No clarification",
     );
   }

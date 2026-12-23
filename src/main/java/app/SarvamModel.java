@@ -72,8 +72,8 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                 int left = calls.decrementAndGet();
                 if (left==1) {
                     request = request.toBuilder().appendInstructions(List.of(
-                        "This is the last opportunity to use tools. Prioritize the calculation needed "
-                        + "for the user's question. The next call can only write an answer.")).build();
+                        "Last tool opportunity. If the meaning is still ambiguous, call ask_user alone. "
+                        + "Otherwise prioritize the requested calculation. The next call can only write an answer.")).build();
                 } else if (left==0) {
                     var last = request.toBuilder().tools(Map.of());
                     request.config().ifPresent(c -> last.config(c.toBuilder().tools(List.of()).build()));

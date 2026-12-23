@@ -54,7 +54,9 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 {"question":"Which response should I use?","options":["First human reply","First bot reply"]}
 ```
 
-- Subjective ranking with no confirmed metric → ask before reading rows. Ambiguous column meaning → inspect relevant schema first.
+- Missing decision criterion → ask immediately. Uncertain fields → discover tables and columns first. Multiple plausible meanings for one concept → ask before reading rows.
+- SQL and preview require a `basis`. Use `specified` for an explicit request, `confirmed` for a user decision and `unique` for a single plausible match after schema discovery.
+- Missing basis, absent confirmation or no prior column discovery for `unique` → skip the read and return feedback. A concurrent description cannot qualify. Mixed tool batch with `ask_user` → dispatch only the first question.
 - Keep up to 4,096 characters of recent table, column and type hints per active run. Drop them at completion or restart. Every new run discovers fresh schema through MCP.
 - Both fields required. Question up to 2,000 characters. Up to 12 distinct, nonblank single-line options of at most 500 characters each. Use `[]` for open questions.
 - Invalid arguments → tool feedback within the remaining call budget. A valid call stores the prompt and ordered options atomically. SSE and snapshots include the call ID.

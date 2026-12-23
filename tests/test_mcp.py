@@ -48,6 +48,14 @@ class DatasetToolsTest(unittest.TestCase):
         for detail in ['20s timeout', '100 rows', '65536 JSON bytes', ' '.join(sorted(FUNCTIONS)),
                        'LIKE patterns up to 256 bytes', 'one scan']:
             self.assertIn(detail, description)
+        for t in tools:
+            if t.name in {'preview_table','execute_readonly_sql'}:
+                self.assertIn('basis', t.inputSchema['required'])
+                self.assertEqual(set(t.inputSchema['properties']['basis']['enum']),
+                                 {'specified', 'confirmed', 'unique'})
+                self.assertIn('ask_user', t.description)
+            else:
+                self.assertNotIn('basis', t.inputSchema['properties'])
 
     def test_text_filters_and_partitioned_lag(self):
         for predicate in ["queue LIKE 'Ret%'", "instr(queue, 'turn') = 3", "substr(queue,1,3)='Ret'"]:
@@ -77,13 +85,13 @@ class DatasetToolsTest(unittest.TestCase):
             for raw in ['0', '-1', '1.5', '61', '', 'abc', '1,60']:
                 headers['x-sql-timeout-seconds'] = raw
                 with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, 'SQL timeout'):
-                    asyncio.run(execute_readonly_sql('SELECT 1', ctx))
+                    asyncio.run(execute_readonly_sql('specified', 'SELECT 1', ctx))
             for seconds in [1, 60, 20]:
                 headers['x-sql-timeout-seconds'] = str(seconds)
                 tools = asyncio.run(server.list_tools())
                 sql = next(t for t in tools if t.name == 'execute_readonly_sql')
                 self.assertTrue(sql.description.startswith(f'{seconds}s timeout'))
-                self.assertEqual(set(sql.inputSchema['properties']), {'sql'})
+                self.assertEqual(set(sql.inputSchema['properties']), {'basis', 'sql'})
 
     def test_timeout_reports_how_to_reduce_work(self):
         headers = {'x-service-token': 'local', 'x-dataset-id': 'support'}
@@ -98,6 +106,6 @@ class DatasetToolsTest(unittest.TestCase):
                     headers['x-sql-timeout-seconds'] = str(seconds)
                 clock.monotonic.side_effect = [0, seconds + 0.1]
                 with self.assertRaisesRegex(ValueError, f'exceeded {seconds}s.*narrower scope'):
-                    asyncio.run(execute_readonly_sql(sql, ctx))
+                    asyncio.run(execute_readonly_sql('specified', sql, ctx))
                 clock.monotonic.side_effect = [0] + [seconds - 0.1] * 100
-                self.assertTrue(json.loads(asyncio.run(execute_readonly_sql(sql, ctx)))['rows'])
+                self.assertTrue(json.loads(asyncio.run(execute_readonly_sql('specified', sql, ctx)))['rows'])

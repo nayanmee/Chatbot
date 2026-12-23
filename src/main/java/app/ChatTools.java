@@ -14,6 +14,7 @@ public final class ChatTools {
     private static final Set<String> FORMATTING = Set.of("format", "precision", "units", "language");
     private static final int MAX_HINT_CHARS = 4096;
     private final LinkedHashMap<String,String> schemas = new LinkedHashMap<>();
+    private boolean sawColumns;
 
     ChatTools(Memory memory, RunStore.Run run) {
         this.memory = memory;
@@ -49,8 +50,23 @@ public final class ChatTools {
         return String.join("\n",schemas.values());
     }
 
-    @Schema(description="Ask the user to resolve a material ambiguity or supply a missing decision criterion. "
-        + "Call alone. Put all choices in options, never in question.")
+    synchronized void beginToolBatch() {
+        sawColumns = schemas.keySet().stream().anyMatch(k -> k.startsWith("Table "));
+    }
+
+    // Require a decision on the read itself. Only the model can judge which meanings are plausible.
+    synchronized String readProblem(Map<String,Object> args, boolean hasConfirmation) {
+        return switch (String.valueOf(args.get("basis"))) {
+            case "specified" -> null;
+            case "confirmed" -> hasConfirmation ? null : "No confirmed definition is available.";
+            case "unique" -> sawColumns ? null :
+                "Inspect the relevant columns with describe_table before claiming a unique match.";
+            default -> "Missing or invalid basis for reading data.";
+        };
+    }
+
+    @Schema(description="Resolve a missing criterion or competing meanings before reading rows. "
+        + "Call alone. Offer meanings in options without computing their results.")
     public Map<String,Object> ask_user(
             @Schema(name="question",description="One short question without a list") String question,
             @Schema(name="options",description="Distinct, self-contained answers without numbering. Use [] for free text.") List<String> options) {

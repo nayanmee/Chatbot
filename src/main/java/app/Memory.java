@@ -227,12 +227,16 @@ final class Memory {
 
     String context(Run run) {
         if (run.savedQuestionId()==null) return meanings(run.chatId(), Long.MAX_VALUE, run.id());
-        String id = run.savedQuestionId().toString();
-        String saved = savedMeanings(id);
-        var references = db.queryForList("SELECT requests FROM saved_origins WHERE saved=?", String.class, id);
-        return saved+"\n"+meanings(null,0,run.id())+
-            (references.isEmpty() || references.getFirst().isBlank() ? "" :
-                "\nEarlier user requests for resolving references only (oldest first):\n"+references.getFirst());
+        return (savedMeanings(run.savedQuestionId().toString())+"\n"+meanings(null,0,run.id())).strip();
+    }
+
+    // Previous prompts can resolve a reference but do not constitute a confirmed definition.
+    String earlierRequests(Run run) {
+        if (run.savedQuestionId()==null) return "";
+        var references = db.queryForList("SELECT requests FROM saved_origins WHERE saved=?", String.class,
+            run.savedQuestionId().toString());
+        return references.isEmpty() || references.getFirst().isBlank() ? "" :
+            "\nEarlier user requests for resolving references only (oldest first):\n"+references.getFirst();
     }
 
     String dataset(UUID chat) {

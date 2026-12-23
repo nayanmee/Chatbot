@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 from contextlib import closing
+from typing import Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 
@@ -17,10 +18,15 @@ QUERY_SECONDS = 20
 MAX_LIKE_BYTES = 256
 MAX_ROWS = 100
 MAX_RESULT_BYTES = 65_536
+Basis = Literal["specified", "confirmed", "unique"]
+INTENT = (
+    "Choose a basis before reading rows: specified by the request, confirmed by an earlier user decision, "
+    "or unique after schema inspection. If alternatives remain, call ask_user alone first."
+)
 SQL_DESCRIPTION = (
-    f"One read-only SQLite SELECT. At most {MAX_ROWS} rows and "
+    f"One read-only SQLite SELECT. {INTENT} At most {MAX_ROWS} rows and "
     f"{MAX_RESULT_BYTES} JSON bytes. Functions are limited to {' '.join(sorted(FUNCTIONS))}. "
-    f"LIKE patterns up to {MAX_LIKE_BYTES} bytes. Combine measures in one scan with conditional aggregates. "
+    f"LIKE patterns up to {MAX_LIKE_BYTES} bytes. Use one scan for related requested measures. "
     "Avoid unnecessary joins and sorts."
 )
 
@@ -127,14 +133,13 @@ async def describe_table(table: str, ctx: Context) -> str:
     return await read(ctx, "describe", table)
 
 
-@server.tool()
-async def preview_table(table: str, ctx: Context) -> str:
-    """Preview up to five rows from one table."""
+@server.tool(description=f"Preview up to five rows from one table. {INTENT}")
+async def preview_table(basis: Basis, table: str, ctx: Context) -> str:
     return await read(ctx, "sql", 'SELECT * FROM "' + table.replace('"', '""') + '" LIMIT 5')
 
 
 @server.tool(description=SQL_DESCRIPTION)
-async def execute_readonly_sql(sql: str, ctx: Context) -> str:
+async def execute_readonly_sql(basis: Basis, sql: str, ctx: Context) -> str:
     return await read(ctx, "sql", sql)
 
 
