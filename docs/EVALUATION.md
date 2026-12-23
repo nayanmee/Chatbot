@@ -30,7 +30,28 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
-## Generic instructions · December 23
+## Offline evidence review · December 23
+
+| Build `3049b7f` · one live attempt per scenario | Automated | Reviewed |
+|---|---:|---:|
+| Live application | 4/14 | 10/14 |
+| Required scenarios | 27/34 | 32/34 |
+| All scenarios | 29/39 (74.4%) | 35/39 (89.7%) |
+
+- Checked 34 answers, one pending clarification and 81 successful SQL traces against the original test database. Recomputed the baseline and changed datasets from the rows. No new provider requests.
+- **M2, M3, M5 pass.** The stored defaults reached the right model inputs. The CLI refreshed 240/300 to 240/320 and displayed 75.00%. M2 called the two-decimal display unrounded. M3's secondary conversion used whole seconds. The requested primary values and precision were correct.
+- **D2, D5, D6 pass.** SQL verifies the extra counts, ranking and boundary cases. Returns and Delivery accounted for 105 of 150 misses. D5 called reply durations timestamps.
+- **Release remains blocked.** M1 and M4 skipped clarification. M1 also assumed missing times would increase the mean. M6 calculated before asking. D7 paused on the inclusive boundary and never reached the long labels.
+- Raw judge acceptance stays at 19/41. The review includes a separate assessment of prose and four unreadable verdicts. Rebuild with `./evaluate.sh --resume=2026-12-23T16-41-16-968Z --report` when the local archive is present. The review file is bound to the original results by a digest.
+
+### Evaluator changes for future runs
+
+- The independent reference defines correctness. The judge gets bounded, redacted results from successful tools on the matching turn. A formatting restatement can cite its earlier same-chat result. Missing or ambiguous evidence goes to review.
+- Check the full stored defaults and the model input across turns. A unit alone cannot prove precision. Check history, summary and preference restoration separately.
+- D7 now specifies 300 seconds or less so the test isolates the strict 90% cutoff. The original incomplete attempt still counts against the reviewed score.
+- Suite version 2 starts a fresh comparison baseline. All 15 evaluator tests and 24 offline scenarios passed. The new judge prompt has only been tested offline.
+
+## Generic instructions · original scores · December 23
 
 | Build `3049b7f` · one live attempt per scenario | Passed | Failed | Review |
 |---|---:|---:|---:|
@@ -40,7 +61,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 | Combined | 29/39 (74.4%) | 9 | 1 |
 
 - Release check failed. M1 and M4 skipped clarification. M6 calculated before asking. D7 paused for a boundary decision and did not reach the second fixture.
-- M2 and M3 displayed the requested precision. Some instructions were stored under `units`, which the evaluator did not check. D2 and D6 included SQL-backed facts missing from the judge's reference. Raw scores stand.
+- M2 and M3 displayed the requested precision. Some instructions were stored under `units`, which the evaluator did not check. D2 and D6 included SQL-backed facts missing from the judge's reference. Original results remain in `results.json`.
 - Both regression checks passed. Valid clarification choices reached the user and a requested caveat survived alongside a table.
 - 222 model and 46 judge requests used 475,924 reported tokens. Resumed with `EVAL_REPEATS=1`, `EVAL_TOKENS=500000` and `EVAL_CALLS=282`. No live case repeated.
 

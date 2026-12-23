@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { catalog, Case } from "./suite.mjs";
-import { live, score, variants } from "./score.mjs";
-import { validateSLA, verifyRevenue, validateRecommendation, runMemory } from "./live.mjs";
+import { catalog, Case, judgeEvidence, parseGrade } from "./suite.mjs";
+import { evidenceDigest, live, score, variants } from "./score.mjs";
+import { validateSLA, verifyRevenue, validateRecommendation, runMemory, hasPrecision } from "./live.mjs";
 import { spawnSync } from "node:child_process";
 import { Lab } from "./runtime.mjs";
 import fs from "node:fs";
@@ -52,6 +52,113 @@ test("reviews retain originals and must match the step", () => {
   assert.equal(score(raw, { reviews: [edit] }).metrics.overall.failed, 1);
   assert.equal(raw.results[0].steps[0].status, "PASS");
   assert.throws(() => score(raw, { reviews: [{ ...edit, original: "REVIEW" }] }));
+  const audit = { evidenceDigest: evidenceDigest(raw), reviews: [edit] };
+  assert.equal(score(raw, audit).metrics.overall.failed, 1);
+  raw.results[0].steps[0].answer = "Different evidence with the same status";
+  assert.throws(() => score(raw, audit), /recorded run/);
+});
+
+test("judge evidence is bounded, redacted and restricted to successful calls", () => {
+  const sql = { name: "execute_readonly_sql", status: "COMPLETED", input: "count", output: "42" };
+  const data = judgeEvidence([
+    { ...sql, status: "FAILED", output: "error" },
+    { ...sql, name: "model", input: "instructions" },
+    { ...sql, output: "incomplete", clipped: true },
+    { ...sql, input: "x".repeat(5000) },
+    { ...sql, name: "save_preference", output: "saved sk_test_only_fake" },
+    sql,
+  ]);
+  assert.equal(data.omitted, 2);
+  assert.deepEqual(
+    data.calls.map((x) => x.result),
+    ["saved [redacted]", "42"],
+  );
+  assert.ok(JSON.stringify(data).length < 4200);
+});
+
+test("judge accepts one complete JSON verdict, ambiguous or broken output stays in review", () => {
+  const good = JSON.stringify({ verdict: "PASS", reason: "Verified against the recorded rows." });
+  assert.equal(parseGrade(good).verdict, "PASS");
+  assert.equal(parseGrade("```json\n" + good + "\n```").verdict, "PASS");
+  for (const bad of [undefined, good + good, good.slice(0, -1), '{"verdict":"PASS","reason":""}', "PASS"])
+    assert.equal(parseGrade(bad).verdict, "REVIEW");
+});
+
+test("only the matching turn reaches the judge, with explicit same-chat restatements", () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict";
+    const { Case } = await import("./frontend/eval/suite.mjs");
+    const payloads = [];
+    globalThis.fetch = async (_, options) => {
+      payloads.push(JSON.parse(JSON.parse(options.body).messages[1].content));
+      return { ok: true, json: async () => ({ choices: [{message: {content: '{}'}}] }) };
+    };
+    const c = new Case("M5", "test");
+    const snapshot = (id, chatId) => ({
+      run: {id, chatId, status: "COMPLETED", answer: "answer"},
+      trace: [{kind: "TOOL", name: "execute_readonly_sql", status: "COMPLETED", input: "sql", output: id}]
+    });
+    const prior = snapshot("first", "a");
+    c.observe(prior);
+    await c.grade("q", "reference", "answer");
+    c.observe(snapshot("second", "a"));
+    await c.grade("q", "reference", "answer", {restatement: prior});
+    c.observe(snapshot("third", "b"));
+    await c.grade("q", "reference", "answer", {restatement: prior});
+    c.observe(snapshot("fourth", "b"));
+    await c.grade("q", "reference", "different");
+    await c.grade("q", "reference", "answer");
+    assert.deepEqual(payloads.map(p => p.evidence?.calls[0]?.result), ["first","second","third",undefined,undefined]);
+    assert.deepEqual(payloads.map(p => p.priorForRestatement?.calls[0]?.result), [undefined,"first",undefined,undefined,undefined]);
+    assert.ok(c.steps.filter(t => t.expected).every(t => t.status === "REVIEW"));
+  `,
+    ],
+    { encoding: "utf8", env: { SARVAM_API_KEY: "offline-placeholder" } },
+  );
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("combined precision is valid, units alone and conflicting precision are insufficient", () => {
+  const combined = { units: "Show seconds to three decimal places." };
+  assert.equal(hasPrecision(combined, 3), true);
+  assert.equal(hasPrecision({ format: "Use 2 dp" }, 2), true);
+  assert.equal(hasPrecision({ units: "Show seconds." }, 2), false);
+  assert.equal(hasPrecision({ ...combined, precision: "1 decimal place" }, 3), false);
+  assert.equal(hasPrecision({ language: "Use two decimals" }, 2), false);
+});
+
+test("matching answers cannot mask a leaked default on a later model request", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "isolation-test-"));
+  try {
+    const lab = new Lab(tmp, false);
+    const settings = { A: "Use one decimal place", B: "Use three decimal places" };
+    const chats = ["A", "B"];
+    lab.chat = async () => chats.shift();
+    lab.api = async (path) => ({ preferences: { units: settings[path.at(-1)] } });
+    lab.submit = async (chat) => {
+      const header = (id) => ["Chat formatting defaults: {units=" + settings[id] + "}"];
+      lab.requests.push(header(chat), header("A"));
+      return { id: chat };
+    };
+    lab.done = async (id) => ({
+      run: { id, status: "COMPLETED", answer: (id === "A" ? "159.8" : "159.836") + " seconds" },
+      trace: [{ name: "execute_readonly_sql", status: "COMPLETED" }],
+    });
+    const c = new Case("M3", "replay");
+    c.grade = async () => {};
+    await runMemory(lab, c, "M3");
+    assert.deepEqual(
+      c.steps.filter((s) => s.status === "FAIL").map((s) => s.label),
+      ["Only this chat preference in model input"],
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 test("accept display rounding but reject stale percentages and swapped category totals", () => {
   const evaluate = (text, fn) => {
@@ -90,7 +197,10 @@ test("temporary override includes earlier preference evidence and detects an ove
     const references = [];
     let i = 0;
     lab.chat = async () => "A";
-    lab.submit = async () => ({ id: i++ });
+    lab.submit = async () => {
+      lab.requests.push(["Chat formatting defaults: {precision=" + rule + "}\nCurrent request: mean"]);
+      return { id: i++ };
+    };
     lab.api = async () => ({ preferences: { precision: i === 1 ? rule : "Whole seconds" } });
     lab.done = async (id) => ({
       run: { id, status: "COMPLETED", answer: (id === 1 ? "160" : "159.84") + " seconds" },

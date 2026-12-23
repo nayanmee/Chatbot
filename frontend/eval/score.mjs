@@ -1,4 +1,5 @@
 import { catalog, focusCases, groups, priority, worst } from "./suite.mjs";
+import { createHash } from "node:crypto";
 export const live = (id) => /^[MDJ]|^U7$/.test(id);
 export const variants = (id, count) => {
   if (["M1", "M2", "D1", "U7"].includes(id))
@@ -27,11 +28,19 @@ export function tally(rows) {
     pct: total ? Math.round((passed * 1000) / total) / 10 : null,
   };
 }
+export const evidenceDigest = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 function applyReviews(data, audit) {
+  if (audit?.evidenceDigest && audit.evidenceDigest !== evidenceDigest(data))
+    throw Error("Review does not match the recorded run");
   for (const edit of audit?.reviews || []) {
     const row = data.results.find((x) => x.id === edit.id && x.variant === edit.variant);
     const step = row?.steps[edit.index];
-    if (!step || step.status !== edit.original || !["PASS", "FAIL", "REVIEW"].includes(edit.status))
+    if (
+      !step ||
+      step.raw ||
+      step.status !== edit.original ||
+      !["PASS", "FAIL", "REVIEW"].includes(edit.status)
+    )
       throw Error("Review does not match raw evidence");
     step.raw = {
       status: step.status,

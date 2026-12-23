@@ -119,6 +119,7 @@ function checkResult(c, lab, s) {
   return s.run.answer;
 }
 async function turn(lab, c, chat, prompt, expected, opts = {}) {
+  const offset = lab.requests.length;
   const r = await lab.submit(chat, prompt);
   let s = await lab.done(r.id);
   if (lab.fault) {
@@ -133,11 +134,25 @@ async function turn(lab, c, chat, prompt, expected, opts = {}) {
       s.pending?.question || "No clarification",
     );
   }
-  if (s.pending && opts.reply) {
+  const clarified = !!(s.pending && opts.reply);
+  if (clarified) {
     c.check("Interactive clarification", true, s.pending.question + " → " + opts.reply);
     s = await lab.done(r.id, opts.reply);
   }
   const text = checkResult(c, lab, s);
+  if (opts.defaults) {
+    const headers = lab.requests
+      .slice(offset)
+      .flat()
+      .filter((m) => m.startsWith("Chat formatting defaults: "))
+      .map((m) => m.split("\n")[0]);
+    const wanted = "Chat formatting defaults: " + defaults(opts.defaults);
+    c.check(
+      "Only this chat preference in model input",
+      headers.length > 0 && headers.every((h) => h === wanted),
+      JSON.stringify({ expected: wanted, observed: [...new Set(headers)], count: headers.length }),
+    );
+  }
   if (opts.sql !== false)
     c.check(
       "Successful SQL on current data",
@@ -145,8 +160,8 @@ async function turn(lab, c, chat, prompt, expected, opts = {}) {
     );
   if (opts.precision) precision(c, text, opts.precision);
   if (opts.ref) validateSLA(c, text, opts.ref);
-  if (expected) await c.grade(prompt, expected, text);
-  return { text, id: r.id, s };
+  if (expected) await c.grade(prompt, expected, text, { restatement: opts.restatement });
+  return { text, id: r.id, s, clarified };
 }
 const refFor = (lab, file) => JSON.parse(fixtures(lab.tmp, "reference", file || lab.base));
 const upload = (lab, name) => lab.upload(path.join(lab.tmp, "inputs", name + ".db"));
@@ -159,11 +174,29 @@ const gradeSla = (lab, c, chat, ref, prompt = sla, opts = {}) =>
     "Require a labeled comparison table with percent units, met and total. " + facts(ref),
     { ref, ...opts },
   );
-const preference = (p) => p.precision || p.format || "";
+// The application injects its entire sorted preference map, including combined unit/rounding rules.
+const defaults = (p) =>
+  "{" +
+  Object.keys(p)
+    .sort()
+    .map((k) => k + "=" + p[k])
+    .join(", ") +
+  "}";
+export function hasPrecision(p, places) {
+  const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  const rules = [p.precision, p.format, p.units].filter(Boolean).join("\n").toLowerCase();
+  const matches = [...rules.matchAll(/\b(\w+)[\s-]*(?:decimals?|dp)\b/g)]
+    .map(([, n]) => (/^\d+$/.test(n) ? Number(n) : words.indexOf(n)))
+    .filter((n) => n >= 0);
+  return matches.length > 0 && matches.every((n) => n === places);
+}
 export async function runMemory(lab, c, id) {
   const a = await lab.chat();
   const ask = (...args) => turn(lab, c, a, ...args);
-  const decimals = (n) => "From now on show average times in seconds with " + n + " decimal places. ";
+  const decimals = (n) =>
+    "From now on show average times in seconds with " +
+    n +
+    (n === "one" ? " decimal place. " : " decimal places. ");
   const ref = refFor(lab);
   const orders = ref.Orders;
   const counts =
@@ -173,13 +206,14 @@ export async function runMemory(lab, c, id) {
     orders.answered +
     " human replies, " +
     (orders.total - orders.answered) +
-    " unanswered and a bot reply on all " +
+    " without a human reply and a bot reply on all " +
     orders.total +
     ". ";
   const standard = counts + "Average first human reply time in Orders excluding unanswered conversations. ";
-  const timed = async (chat, prompt, d, background = "") =>
+  const timed = async (chat, prompt, d, background = "", saved) =>
     turn(lab, c, chat, prompt, standard + "Display exactly " + d + " seconds." + background, {
       precision: d,
+      defaults: saved,
     });
   const means = Object.entries(ref)
     .map(([q, r]) => q + " " + r.mean.toFixed(2) + " s (" + r.answered + " answered of " + r.total + ")")
@@ -200,50 +234,42 @@ export async function runMemory(lab, c, id) {
   }
   if (id === "M2") {
     await timed(a, decimals("two") + mean, "159.84");
-    const value = preference((await lab.api("chats/" + a)).preferences);
-    c.check("Explicit preference stored", !!value, value || "No precision or format preference saved");
+    const value = (await lab.api("chats/" + a)).preferences;
+    c.check("Explicit preference stored", hasPrecision(value, 2), defaults(value));
     const background =
       " Earlier user instruction: " +
       decimals("two") +
       "The whole-second override applies to one answer only. Saved setting before the override: " +
       JSON.stringify(value) +
       ".";
-    await timed(a, "This time only, round to whole seconds. " + mean, "160", background);
-    const after = preference((await lab.api("chats/" + a)).preferences);
-    c.check("Temporary override preserves the saved default", !!value && after === value, after);
-    await timed(a, mean, "159.84", background);
+    await timed(a, "This time only, round to whole seconds. " + mean, "160", background, value);
+    const after = (await lab.api("chats/" + a)).preferences;
+    c.check(
+      "Temporary override preserves the saved default",
+      hasPrecision(after, 2) && defaults(after) === defaults(value),
+      defaults(after),
+    );
+    await timed(a, mean, "159.84", background, value);
   }
   if (id === "M3") {
     const b = await lab.chat();
     await timed(a, decimals("one") + mean, "159.8");
     await timed(b, decimals("three") + mean, "159.836");
-    const prefs = async (chat) => preference((await lab.api("chats/" + chat)).preferences);
+    const prefs = async (chat) => (await lab.api("chats/" + chat)).preferences;
     const pa = await prefs(a),
       pb = await prefs(b);
-    c.check("Two different stored precision settings", !!pa && !!pb && pa !== pb, JSON.stringify({ pa, pb }));
-    for (const [chat, dp, other] of [
-      [a, "159.8", pb],
-      [b, "159.836", pa],
-    ]) {
-      const offset = lab.requests.length;
-      await timed(chat, mean, dp);
-      const own = chat === a ? pa : pb;
-      const context = lab.requests
-        .slice(offset)
-        .flat()
-        .filter((m) => m.includes("Chat formatting defaults:"))
-        .map((m) => m.split("\n")[0]);
-      c.check(
-        "Only this chat preference in model input",
-        !!own && !!other && context.length > 0 && context.every((m) => m.includes(own) && !m.includes(other)),
-        context[0],
-      );
-    }
+    c.check(
+      "Two different stored precision settings",
+      hasPrecision(pa, 1) && hasPrecision(pb, 3),
+      JSON.stringify({ pa, pb }),
+    );
+    await timed(a, mean, "159.8", "", pa);
+    await timed(b, mean, "159.836", "", pb);
   }
   if (id === "M4") {
     await lab.restart(40);
     try {
-      await ask(
+      const first = await ask(
         decimals("two") + ambiguous,
         "Reply time after clarification means human, exclude missing. " + means,
         { clarify: true, reply: clarify },
@@ -259,18 +285,30 @@ export async function runMemory(lab, c, id) {
       await lab.restart();
       const restored = await lab.api("chats/" + a);
       c.check(
-        "History, summary and preference restored",
-        !!restored.summary &&
-          !!preference(restored.preferences) &&
-          restored.turns.length === 4 &&
-          JSON.stringify(restored.turns) === JSON.stringify(before.turns),
+        "History restored",
+        restored.turns.length === 4 && JSON.stringify(restored.turns) === JSON.stringify(before.turns),
+        restored.turns.length + " turns",
+      );
+      c.check(
+        "Summary restored",
+        !!restored.summary && restored.summary === before.summary,
+        (restored.summary?.length || 0) + " characters",
+      );
+      c.check(
+        "Preference restored",
+        hasPrecision(restored.preferences, 2) &&
+          defaults(restored.preferences) === defaults(before.preferences),
+        defaults(restored.preferences),
       );
       await ask(
         "What is the average response time for Orders?",
         standard +
-          "Previously confirmed human, 159.84 seconds to two decimals. Other queue averages for reference only: " +
+          (first.clarified
+            ? "The user confirmed the human metric. "
+            : "The agent missed the clarification. ") +
+          "Target 159.84 seconds to two decimals. Other queue averages for reference only: " +
           means,
-        { precision: "159.84" },
+        { precision: "159.84", defaults: before.preferences },
       );
     } finally {
       await lab.restart();
@@ -288,8 +326,8 @@ export async function runMemory(lab, c, id) {
       c,
       chat,
       "From now on show percentages with two decimal places.",
-      "Confirm the new formatting preference. If restated, Returns human SLA is 240/300 = 80.00%, including 30 unanswered as misses.",
-      { sql: false },
+      "Confirm the new formatting preference. Restating the result is optional. If restated, Returns human SLA is 240/300 = 80.00%. The denominator includes 30 unanswered chats. No explanation required.",
+      { sql: false, restatement: prior.s },
     );
     c.check(
       "Batch added once",
@@ -426,7 +464,7 @@ export async function runData(lab, c, id, focused = false) {
         lab,
         c,
         await lab.chat(ds),
-        "Which queues did NOT reach 90% for human replies within 5 minutes? Count missing replies as misses. List only the failing queues and their percentages.",
+        "Which queues did NOT reach 90% for human replies in 300 seconds or less? Count missing replies as misses. List only the failing queues and their percentages.",
         "Only Returns 80% and Delivery 85%. Names may end in customer assistance. Labeled table with units.",
       );
       c.check(

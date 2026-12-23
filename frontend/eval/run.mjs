@@ -72,7 +72,8 @@ const meta = {
   appHash: digest.digest("hex").slice(0, 12),
   mode: offline ? "offline" : focused ? "focused" : "full",
   focusId,
-  schema: 1,
+  // Evidence-aware grades and stronger memory checks are a new comparison baseline.
+  schema: 2,
 };
 const suite = new Suite(dir, meta);
 if (resume) {
