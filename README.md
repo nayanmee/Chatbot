@@ -121,6 +121,7 @@ curl -sS http://127.0.0.1:8080/api/runs
 - POST /api/runs accepts requestId, source (WEB or CLI) and either savedQuestionId or chatId + question. All IDs are UUIDs.
 - New submission → 202. Retry → 200 with original run. Conflicting payload or busy interactive chat → 409.
 - GET /api/runs/{id} retrieves current status. The CLI subscribes to the SSE snapshot stream and accepts clarification replies from stdin.
+- Save a specific historical turn by including its `runId` with `chatId` and `question` in POST /api/questions. Text-only saves use the latest chat context.
 - RUN_DB defaults to runs.db. Use one backend instance per DB. Startup interrupts unfinished work without replaying paid calls.
 - MODEL_LIMIT defaults to 2 shared permits. The default dataset is support.db. Interactive sessions restore chat-scoped history and preferences from SQLite.
 

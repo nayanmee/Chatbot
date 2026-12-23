@@ -58,7 +58,16 @@ function step(s) {
     "</span>" +
     (s.runId ? "<p>Run <code>" + esc(s.runId) + "</code> · " + time(s.ms) + "</p>" : "") +
     (s.expected ? "<p><b>Reference</b> · " + esc(s.expected) + "</p>" : "") +
-    (s.detail ? "<p>" + (s.judge ? "Judge " + esc(s.judge) + " · " : "") + esc(s.detail) + "</p>" : "") +
+    (s.detail
+      ? "<p>" +
+        (s.reviewSource
+          ? esc(s.reviewSource) + " check · "
+          : s.judge
+            ? "Judge " + esc(s.judge) + " · "
+            : "") +
+        esc(s.detail) +
+        "</p>"
+      : "") +
     (s.raw ? "<p>Rechecked · original " + esc(s.raw.status) + " · " + esc(s.raw.detail) + "</p>" : "") +
     (s.answer ? "<details><summary>Response</summary><pre>" + esc(s.answer) + "</pre></details>" : "") +
     (trace
@@ -182,6 +191,37 @@ function comparison(previous, current, model) {
     "</p></section>"
   );
 }
+function focusedChecks(dir) {
+  const file = path.join(dir, "focused.json");
+  if (!fs.existsSync(file)) return "";
+  const record = read(file);
+  const rows = record.checks
+    .map((r) => {
+      const passed = r.steps.length && r.steps.every((s) => s.status === "PASS");
+      return (
+        '<details class="attempt"><summary>' +
+        tag(passed ? "PASS" : "FAIL") +
+        esc(r.id) +
+        " · " +
+        esc(r.steps[0]?.label) +
+        "</summary>" +
+        r.steps.map(step).join("") +
+        "</details>"
+      );
+    })
+    .join("");
+  return (
+    '<section class="section method" id="focused"><h2>Focused retests after fixes</h2><p>Revision <code>' +
+    esc(record.revision) +
+    "</code> · " +
+    esc(record.usage.model) +
+    " additional model calls · " +
+    esc(record.usage.modelTokens) +
+    " tokens. Each retest covers the affected step. The original full-run scores above stay unchanged.</p>" +
+    rows +
+    "</section>"
+  );
+}
 export function report(dir) {
   const d = read(path.join(dir, "results.json"));
   const auditPath = path.join(dir, "reviews.json");
@@ -272,6 +312,7 @@ export function report(dir) {
  <p class="explain">${o.passed} passed · ${o.failed} failed · ${o.review} to review · ${o.blocked} blocked. A scenario passes only when every required attempt passes. The suite pass rate measures these tests only.</p>
  ${d.errors?.length ? "<pre>" + esc(d.errors.join("\n")) + "</pre>" : ""}
  <div class="columns"><div class="section"><h2>Passes by area</h2>${bars}</div><div class="section"><h2>Investigate first</h2>${top || "<p>All scheduled checks passed.</p>"}</div></div>
+ ${focusedChecks(dir)}
  ${comparison(previousRun, m, d.model)}
  <div class="toolbar"><h2>Scenario evidence</h2><select id="status" aria-label="Status"><option value="">Every status</option><option>FAIL</option><option>REVIEW</option><option>BLOCKED</option><option>PASS</option></select>
  <select id="area" aria-label="Area"><option value="">Every area</option>${Object.entries(groups)

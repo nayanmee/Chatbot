@@ -31,7 +31,8 @@
 | Hybrid compaction | Bounds repeated history while retaining older context | Summaries cost a model call and may omit details. Keep preferences and confirmed meanings separately. |
 | Resolve presentation preferences from the originating chat at run start | UI and CLI follow current preferences | Identical data may display differently across runs. Prior answers retain their formatting. |
 | Explicit save_preference tool | Preferences survive history compaction without a separate extraction model | Requires validation and may add a tool round trip. |
-
+| Bounded user-request snapshot | Saved follow-ups can resolve recent references without replaying stale results | Older implicit references may still require clarification. |
+| Count-ratio check | A draft can recheck counts against current SQL before display | Additional latency within the original call cap. Numeric presence cannot prove the correct grouping or catch every error. |
 
 ## Lost UUID edge case
 

@@ -100,3 +100,26 @@ test("report flags a regression against the previous comparable run and escapes 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("SQLite evidence review cannot inflate judge acceptance", () => {
+  const raw = sample();
+  const row = raw.results[0];
+  row.status = "FAIL";
+  row.steps = [{ status: "FAIL", judge: "FAIL", expected: "Mean time", label: "Orders" }];
+  const audit = {
+    reviews: [
+      {
+        id: row.id,
+        variant: row.variant,
+        index: 0,
+        source: "SQLite",
+        original: "FAIL",
+        status: "PASS",
+        reason: "Reference omitted the counts",
+      },
+    ],
+  };
+  const { metrics } = score(raw, audit);
+  assert.equal(metrics.graded.passed, 0);
+  assert.equal(metrics.overall.failed, 0);
+});

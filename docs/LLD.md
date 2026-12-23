@@ -30,3 +30,11 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 - Long-running ask_user → atomic pending question and WAITING_FOR_USER. Reply transaction matches run + call ID and requeues once. A fresh ADK invocation sees the clarification and may repeat discovery. Model-call budget spans invocations.
 - Durable trace rows record waits, model requests, compaction and tool calls. SSE reads a consistent snapshot every 150 ms per connected viewer and sends only changes, plus heartbeat comments.
 - One application database per instance. Restart interrupts unfinished runs and open trace rows. No automatic provider replay.
+
+## Context and answer checks
+
+- **Dataset navigation** · Show only server-confirmed chat bindings. Track the selected chat per dataset. Late acknowledgements clear only their own submitted draft. Unsent drafts remain in the tab until reload.
+- **Save** · Optional `runId` must identify a completed interactive turn matching chat and question. Snapshot confirmed meanings through that turn and up to four previous user requests. Text-only API saves use the current chat. Older saves keep their existing meanings.
+- **Rerun** · Bind to the original dataset. Re-read formatting preferences, query current data and omit past answers. Subsequent definition changes affect new saves only.
+- **Budget** · The last model dispatch cannot request tools. A draft with a count ratio absent from SQL evidence can request one correction in the same session within the remaining budget. Repeated unsupported counts produce a visible failure.
+- **List only** · Keep one Markdown table for explicit list-only requests. Preserve prose when explanation is requested or table boundaries are unclear.

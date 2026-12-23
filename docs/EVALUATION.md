@@ -2,6 +2,8 @@
 
 [Scenario catalog](EVAL-PLAN.md) · [Setup](../README.md#setup)
 
+Use a running Docker engine and Compose for P1. The probe copies tracked files into an empty directory, builds a uniquely named project with a dummy key and checks the UI, MCP isolation and startup data. It mutates only its own test data and removes its volumes after verifying recreation.
+
 | Command | Coverage |
 |---|---|
 | `./evaluate.sh` | 39 scenarios, 52 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
@@ -19,6 +21,20 @@
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
+## After fixes · December 23
+
+| Check | Result |
+|---|---|
+| Full run | 34/39 automatic, 36/39 after SQLite evidence review. All 9 UI/CLI and 8 reliability scenarios passed. |
+| Judge | 53/63 accepted. Six rejections lacked reference counts and two malformed grades needed review. Independent checks leave the raw judge acceptance rate unchanged. |
+| Follow-up on 008c57d | 3/3 affected prompts passed individually. No full rescore after these changes. |
+| Credit-free repeat on 008c57d | 24/24 including clean Compose startup. 13 Java tests passed. |
+
+- **M6** · Both saved meanings were correct. An aggregate ran before clarification. On retest the agent asked first, then computed 159.84 seconds.
+- **D5** · The first recommendation gave the right queues but an incorrect combined share. Retest produced 105 of 150 misses (70%). An offline replay injects the original wrong counts and checks SQL verification.
+- **D7** · A long-label answer named excluded rows in a note. The retest listed only Returns and Delivery.
+- Full run used 359 requests and 441,034 reported tokens. Three targeted checks used another 18 model calls and 27,255 tokens. The full score excludes those retests.
+
 ## Baseline · app revision 59169b2
 
 | Area | Reviewed | Findings |
@@ -29,7 +45,7 @@
 | Reliability | 8/8 | Five requests, duplicate recovery, controlled concurrency, restart and memory checks passed. |
 | Security | 4/4 | Read-only operations, marker redaction and dataset routing passed the tested cases. |
 | Fixtures and judge | 4/4 | Three fixture checks and all five judge controls passed. |
-| Packaging | 0/1 | Blocked. No Compose configuration. A clean-clone startup and seed-once probe still needs wiring when packaging lands. |
+| Packaging | 0/1 | Blocked at baseline. Compose and the seed-once probe were added later. |
 
 - **Reviewed** · 30/39 scenarios (76.9%), 42/52 attempts, 55/58 answers accepted. Original automated result was 25/39 with 47/58 accepted.
 - Rechecked preference fields against original storage and follow-up inputs. Repeated the e-commerce reload assertion on the persisted database. Allowed rounding when precision was unspecified.

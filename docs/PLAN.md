@@ -23,7 +23,8 @@
 - [x] 4a. Persistent chat context, saved meanings, interactive CLI, SSE history and clarification.
 - [x] 4b. React chat, dataset registration and uploads, browser integration.
 - [x] 4c. Run [evaluation journeys](EVAL-PLAN.md) and record [baseline issues](EVALUATION.md).
-- [ ] Fix regression failures and unblock Compose verification.
+- [x] Fix navigation, saved context and Compose startup. Check answer regressions on focused prompts.
+- [ ] Repeat the full live suite after final answer checks before release.
 - [ ] 5. Verify restarts, fresh-clone Compose startup, live smoke test and demo.
 
 Refine the [domain model](LLD.md) and interfaces within each slice. Keep support-specific rules in fixtures and tests.

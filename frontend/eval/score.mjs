@@ -40,6 +40,7 @@ function applyReviews(data, audit) {
       judge: step.judge,
       expected: step.expected,
     };
+    if (edit.source) step.reviewSource = edit.source;
     if (edit.label) step.label = edit.label;
     if (edit.judge) step.judge = edit.judge;
     if (edit.expected) step.expected = edit.expected;
@@ -96,7 +97,13 @@ export function score(raw, audit) {
       .filter(([, v]) => v.total),
   );
   const liveRows = rows.filter((r) => live(r.id) && r.id !== "J1");
-  const graded = tally(liveRows.flatMap((r) => r.steps).filter((t) => t.expected !== undefined));
+  // Independent fact checks can change a scenario, never the judge's own acceptance rate.
+  const graded = tally(
+    liveRows
+      .flatMap((r) => r.steps)
+      .filter((t) => t.expected !== undefined)
+      .map((t) => (t.reviewSource ? t.raw : t)),
+  );
   const executions = liveRows.flatMap((r) => r.steps).filter((s) => s.runId);
   const durations = executions
     .map((s) => s.ms)
