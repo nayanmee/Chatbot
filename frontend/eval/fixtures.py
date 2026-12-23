@@ -41,6 +41,14 @@ def fixture(root, seed):
 def mutate(path, kind):
     if kind == "misses":
         count = populate(path, batch=True)
+    elif kind in ("weights", "rename-weight"):
+        # Keep the two shipments and their gross weights unchanged. Net means
+        # go from 10 kg to 7 kg to 5 kg across successive uploads.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE weighings SET net_kg=net_kg-?", (3 if kind == "weights" else 2,))
+            if kind == "rename-weight":
+                db.execute("ALTER TABLE weighings RENAME COLUMN net_kg TO contents_kg")
+            count = db.total_changes
     elif kind == "tickets":
         # Change only the local file that the browser will upload again.
         with closing(sqlite3.connect(path)) as db, db:

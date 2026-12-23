@@ -10,7 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from demo.support import populate
-from mcp_server.server import FUNCTIONS, execute_readonly_sql, preview_table, query, server
+from mcp_server.server import (
+    FUNCTIONS, MAX_RESULT_BYTES, describe_table, execute_readonly_sql, list_tables, preview_table, query, server,
+)
 
 
 class DatasetToolsTest(unittest.TestCase):
@@ -30,6 +32,43 @@ class DatasetToolsTest(unittest.TestCase):
         self.assertIn(['Returns', 240, 300], result['rows'])
         self.assertTrue(json.loads(query(self.path, 'sql', 'SELECT * FROM conversations'))['truncated'])
 
+    def test_schema_is_not_limited_to_100_records(self):
+        fields = [f'f{i}' for i in range(1, 102)]
+        tables = [f't{i}' for i in range(101)]
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute('CREATE TABLE sqlitemetrics(' + ','.join(f + ' TEXT' for f in fields) + ')')
+            for name in tables:
+                db.execute(f'CREATE TABLE {name}(k INTEGER PRIMARY KEY AUTOINCREMENT)')
+        headers = {'x-service-token': 'local', 'x-dataset-id': 'support'}
+        ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
+        with patch.dict(os.environ, MCP_TOKEN='local', DATASET_ROOT=str(self.path.parent)):
+            listing = json.loads(asyncio.run(list_tables(ctx)))
+            description = json.loads(asyncio.run(describe_table('sqlitemetrics', ctx)))
+        self.assertEqual([r[0] for r in listing['rows']], sorted(tables + ['conversations', 'sqlitemetrics']))
+        self.assertEqual([r[0] for r in description['rows']], fields)
+        self.assertFalse(listing['truncated'] or description['truncated'])
+        self.assertEqual(json.loads(query(self.path, 'sql', 'SELECT count(*) FROM sqlitemetrics'))['rows'], [[0]])
+
+    def test_schema_paging_preserves_counts_and_order_with_long_names(self):
+        fields = [f'field_{i}_' + 'x' * 160 for i in range(500)]
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute('CREATE TABLE wide(' + ','.join(f + ' TEXT' for f in fields) + ')')
+        first = query(self.path, 'describe', 'wide')
+        self.assertLessEqual(len(first.encode()), MAX_RESULT_BYTES)
+        page = json.loads(first)
+        self.assertTrue(page['truncated'])
+        self.assertEqual(page['total'], len(fields))
+        rest = json.loads(query(self.path, 'describe', 'wide', offset=page['nextOffset']))
+        self.assertFalse(rest['truncated'])
+        self.assertNotIn('nextOffset', rest)
+        self.assertEqual(rest['total'], len(fields))
+        self.assertEqual([r[0] for r in page['rows'] + rest['rows']], fields)
+        self.assertEqual(json.loads(query(self.path, 'sql', 'SELECT count(*) FROM wide'))['rows'], [[0]])
+        with self.assertRaisesRegex(sqlite3.DataError, 'too large'):
+            query(self.path, 'sql', 'SELECT count(*) FROM wide' + ' ' * 10_000)
+        with self.assertRaisesRegex(ValueError, 'offset'):
+            query(self.path, 'tables', '', offset=-1)
+
     def test_requires_dataset_table_read(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute('CREATE VIEW fixed AS SELECT 42 AS answer')
@@ -47,6 +86,52 @@ class DatasetToolsTest(unittest.TestCase):
                 asyncio.run(preview_table('specified', 'sqlite_schema', ctx))
             preview = asyncio.run(preview_table('specified', 'conversations', ctx))
             self.assertEqual(len(json.loads(preview)['rows']), 5)
+            self.assertEqual(json.loads(preview)['tables'], ['conversations'])
+
+    def test_constant_projections_do_not_supply_evidence(self):
+        for sql in [
+            "SELECT 'Canberra' AS capital FROM conversations LIMIT 1",
+            "SELECT 42, upper('text') FROM conversations ORDER BY queue",
+            "SELECT 'from' AS queue FROM conversations WHERE queue='Orders'",
+            "SELECT 'Can' || 'berra', 2.75 FROM conversations WHERE id IS NOT NULL LIMIT 1",
+            "SELECT 1 /* count(*) FROM */ FROM conversations WHERE queue='Orders'",
+            "WITH c AS (SELECT 'literal' AS label FROM conversations) SELECT label FROM c",
+            "WITH c AS (SELECT id FROM conversations) SELECT 'literal' FROM c",
+        ]:
+            with self.subTest(sql=sql), self.assertRaisesRegex(ValueError, 'constants'):
+                query(self.path, 'sql', sql)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'no such column'):
+            query(self.path, 'sql', 'SELECT "unknown" FROM conversations WHERE queue IS NOT NULL')
+
+    def test_count_scope_tracks_only_direct_counts_and_reports_observed_reads(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE VIEW subset AS SELECT id FROM conversations WHERE queue='Returns'")
+            db.execute("CREATE TABLE teams(name TEXT)")
+        full = json.loads(query(self.path, 'sql', '''
+            SELECT /* WHERE */ COUNT(1) AS "Filtered Total" FROM main."conversations" c;
+        '''))
+        self.assertEqual(full['countScope'], 'all')
+        self.assertEqual(full['tables'], ['conversations'])
+        self.assertEqual(full['sourceColumns'], [])
+        filtered = json.loads(query(self.path, 'sql', '''
+            SELECT count(*) AS total FROM conversations c WHERE c.queue='Orders'
+        '''))
+        self.assertEqual(filtered['countScope'], 'filtered')
+        self.assertEqual(filtered['sourceColumns'], ['queue'])
+        join = json.loads(query(self.path, 'sql', '''
+            SELECT count(*) FROM conversations c JOIN teams t ON c.queue=t.name
+        '''))
+        self.assertEqual(join['tables'], ['conversations', 'teams'])
+        self.assertEqual(join['sourceColumns'], ['name', 'queue'])
+        self.assertNotIn('countScope', join)
+        for sql in [
+            'SELECT count(*) FROM subset',
+            'SELECT count(*) FROM conversations WHERE queue IS NOT NULL GROUP BY queue',
+            'SELECT count(DISTINCT queue) FROM conversations',
+            'SELECT count(*) FROM conversations WHERE queue IN (SELECT name FROM teams)',
+        ]:
+            with self.subTest(sql=sql):
+                self.assertNotIn('countScope', json.loads(query(self.path, 'sql', sql)))
 
     def test_dataset_read_forms(self):
         with closing(sqlite3.connect(self.path)) as db:
@@ -56,6 +141,11 @@ class DatasetToolsTest(unittest.TestCase):
             ('SELECT id FROM conversations WHERE 0', []),
             ('SELECT avg(delay) FROM replies', [[5.0]]),
             ('WITH c AS (SELECT queue FROM conversations) SELECT count(DISTINCT queue) FROM c', [[4]]),
+            ('WITH c AS (SELECT count(*) AS n FROM conversations) SELECT n FROM c', [[1200]]),
+            ('SELECT (SELECT first_bot_reply_seconds FROM conversations LIMIT 1)', [[5]]),
+            ('SELECT EXISTS(SELECT 1 FROM conversations)', [[1]]),
+            ('SELECT "queue" FROM conversations WHERE queue=\'Orders\' LIMIT 1', [['Orders']]),
+            ("SELECT 'Total', sum(1) FROM conversations", [['Total', 1200]]),
         ]:
             with self.subTest(sql=sql):
                 self.assertEqual(json.loads(query(self.path, 'sql', sql))['rows'], expected)

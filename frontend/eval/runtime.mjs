@@ -38,7 +38,7 @@ export function clean(value) {
   let text = String(value);
   for (const secret of [key, token]) if (secret) text = text.replaceAll(secret, "[redacted]");
   return text
-    .replace(/sk[_-][\w-]{8,}/gi, "[redacted]")
+    .replace(/(?<![\p{L}\p{N}_])sk[_-][\w-]{8,}/giu, "[redacted]")
     .replaceAll(root, "[project]")
     .replaceAll(process.env.HOME || "/nonexistent/", "[home]");
 }
@@ -289,13 +289,22 @@ export class Lab {
     });
     children.add(p);
     p.stdin.on("error", () => {});
-    p.stdin.end(reply);
     let trace = "",
       text = "";
     p.stderr.on("data", (b) => (trace += b));
     p.stdout.on("data", (b) => (text += b));
-    const [code] = await once(p, "close");
-    children.delete(p);
+    const closed = once(p, "close");
+    p.once("close", () => children.delete(p));
+    // A callback can answer from another client while this one's stdin stays open.
+    if (typeof reply === "function") {
+      try {
+        await reply(() => trace);
+      } catch (e) {
+        p.kill();
+        throw e;
+      }
+    } else p.stdin.end(reply);
+    const [code] = await closed;
     const id = trace.match(/Run: ([0-9a-f-]+)/)?.[1];
     if (!id) throw Error("CLI failed before receiving run ID");
     return { id, key, text: text.trim(), code, snap: await this.snap(id), trace };

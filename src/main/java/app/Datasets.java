@@ -98,7 +98,7 @@ final class Datasets {
             }
             try (var schema = c.prepareStatement("""
                 SELECT t.name,p.name,p.type FROM pragma_table_list t JOIN pragma_table_info(t.name) p
-                WHERE t.schema='main' AND t.type='table' AND t.name NOT LIKE 'sqlite_%' LIMIT ?
+                WHERE t.schema='main' AND t.type='table' AND t.name NOT GLOB 'sqlite_*' LIMIT ?
                 """)) {
                 schema.setQueryTimeout(4);
                 schema.setInt(1, maxColumns + 1);

@@ -10,9 +10,12 @@ final class AnswerChecks {
     static final String SCOPE = "I can only answer questions supported by the selected dataset. "
         + "Try asking about its tables, columns, or records.";
     static final String SAVED = "I’ve saved your preference for this chat.";
-    private final Set<String> identifiers = new HashSet<>();
-    private boolean hasRows, emptyResult, nullResult, saved;
+    private final AnswerEvidence evidence;
+    private boolean emptyResult, nullResult, saved, unchanged, attempted;
     private String readError;
+
+    AnswerChecks() { this("",""); }
+    AnswerChecks(String question, String prior) { evidence = new AnswerEvidence(question,prior); }
 
     // ADK may finish sibling calls concurrently. Only actual results in this invocation
     // count, never a requested tool, a historical trace, or the model's own description.
@@ -20,26 +23,30 @@ final class AnswerChecks {
         if (!(payload instanceof Map<?,?> result)) return;
         if (tool.equals("save_preference")) {
             saved |= "saved".equals(result.get("status"));
+            unchanged |= "unchanged".equals(result.get("status"));
             return;
         }
         boolean schema = tool.equals("list_tables") || tool.equals("describe_table");
         if (!schema && !tool.equals("execute_readonly_sql") && !tool.equals("preview_table")) return;
+        attempted = true;
         if (!(result.get("text_output") instanceof List<?> outputs)) return;
         for (var output : outputs) {
             if (!(output instanceof Map<?,?> table) || !(table.get("columns") instanceof List<?> columns)
                     || columns.isEmpty() || !(table.get("rows") instanceof List<?> rows)) continue;
             if (!schema && rows.isEmpty()) emptyResult = true;
+            if (schema) evidence.schema(table,args,rows.size());
+            var values = new ArrayList<List<?>>();
             for (var row : rows) {
                 if (!(row instanceof List<?> cells) || cells.size() != columns.size()) continue;
                 if (!schema) {
                     if (cells.stream().allMatch(Objects::isNull)) nullResult = true;
-                    else hasRows = true;
+                    else values.add(cells);
                 } else if (cells.getFirst() instanceof String name && !name.isBlank()) {
-                    identifiers.add(name);
-                    if (tool.equals("describe_table") && args.get("table") instanceof String t && !t.isBlank())
-                        identifiers.add(t);
+                    evidence.identifier(name);
+                    if (tool.equals("describe_table") && args.get("table") instanceof String t) evidence.identifier(t);
                 }
             }
+            if (!values.isEmpty()) evidence.read(table,values,tool.equals("preview_table"));
         }
         if (tool.equals("execute_readonly_sql")) observe(result);
     }
@@ -55,15 +62,16 @@ final class AnswerChecks {
     // A schema lookup can support a description of observed identifiers, not a
     // free-standing answer. No-data outcomes use server text, including on the CLI.
     synchronized String fallback(String draft) {
-        if (hasRows) return null;
+        if (evidence.hasData()) return evidence.check(draft);
         if (readError != null) return readError;
         if (nullResult) return "The query returned only missing values in the selected dataset.";
         if (emptyResult) return "The query returned no matching rows in the selected dataset.";
-        for (String name : identifiers) {
-            if (Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_])" + Pattern.quote(name) + "(?![\\p{L}\\p{N}_])")
-                    .matcher(draft).find()) return null;
-        }
-        return saved ? SAVED : SCOPE;
+        if (evidence.schemaOnly(draft) || (!attempted && evidence.redisplay(draft))) return null;
+        String inventory = evidence.inventory(draft);
+        if (inventory != null) return inventory;
+        if (saved) return SAVED;
+        if (unchanged) return "That preference is already saved for questions about the selected dataset.";
+        return SCOPE;
     }
 
     enum Issue {

@@ -30,6 +30,7 @@ const java = {
   R6: [
     "compactionKeepsOriginalHistoryAndRecentTurns",
     "settingsRemainStableAcrossClarification",
+    "clarificationWithNoQueryBudgetFailsBeforeAnotherCall",
     "modelWindowUsesOnlyTheConfiguredCatalogEntryAndWorksOffline",
     "upgradeKeepsLegacyTotalsSeparateFromPerPromptUsage",
   ],
@@ -39,6 +40,9 @@ const java = {
     "onlyCompletedSavedExecutionsCanBranch",
     "clarifiedRerunKeepsItsOwnMeaningAndFormattingAcrossBranchRetries",
     "branchRestoresEarlierTurnsWithFreshAnswerAndIndependentMemory",
+    "scopeUsesValuesNotAliasesOrUnrelatedSentences",
+    "countRejectsUnsupportedScopeButPreservesUnqualifiedReplies",
+    "schemaDiscoveryChecksTheFullSizeAndKeepsRealNames",
     "ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes",
     "lastDispatchAfterClarificationIsReservedForAnAnswer",
     "toolTextOnFinalCallAfterClarificationFailsWithoutReplay",
@@ -63,6 +67,8 @@ const java = {
 const python = {
   S1: [
     "test_requires_dataset_table_read",
+    "test_constant_projections_do_not_supply_evidence",
+    "test_count_scope_tracks_only_direct_counts_and_reports_observed_reads",
     "test_dataset_read_forms",
     "test_denied_queries_leave_dataset_unchanged",
     "test_sql_tool_advertises_enforced_limits",
@@ -70,7 +76,8 @@ const python = {
     "test_like_pattern_limit_counts_bytes",
     "test_timeout_reports_how_to_reduce_work",
   ],
-  F3: ["test_discovery_and_analysis", "test_text_filters_and_partitioned_lag"],
+  F3: ["test_discovery_and_analysis", "test_text_filters_and_partitioned_lag",
+    "test_schema_is_not_limited_to_100_records", "test_schema_paging_preserves_counts_and_order_with_long_names"],
   F1: "test_boundary_and_unanswered",
   F2: "test_baseline_and_batch",
 };

@@ -1,28 +1,42 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { catalog, Case, judgeEvidence, parseGrade } from "./suite.mjs";
-import { evidenceDigest, live, score, variants } from "./score.mjs";
+import { catalog, Case, judgeControls, judgeEvidence, parseGrade, schema } from "./suite.mjs";
+import { evidenceDigest, live, score, variants, scheduledTurns } from "./score.mjs";
 import { validateSLA, verifyRevenue, validateRecommendation, runMemory, hasPrecision } from "./live.mjs";
 import { spawnSync } from "node:child_process";
 import { Lab, fixtures } from "./runtime.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+const passing = (id, variant, mode) => {
+  const steps = [{ label: "Check", status: "PASS" }];
+  if (id === "J1") steps.push(...judgeControls.map(() => ({ judgeSubmitted: true, status: "PASS" })));
+  for (let i = 0; i < scheduledTurns(id, mode); i++) {
+    const runId = id + variant + i;
+    steps.push({ runId, status: "PASS", answer: "Verified" });
+    const check = { status: "PASS", evidenceRunId: runId };
+    if (mode === "full") steps.push({ ...check, judge: "PASS", expected: "Verified", judgeSubmitted: true });
+    else steps.push({ ...check, dimension: "correctness" });
+    if (id.startsWith("G")) steps.push({ ...check, dimension: "grounding" });
+  }
+  return { id, variant, status: "PASS", steps };
+};
 const sample = (mode = "full") => ({
+  schema,
   mode,
   repeats: 3,
   finished: "done",
   results: Object.keys(catalog)
     .filter((id) => mode === "full" || !live(id))
-    .flatMap((id) => variants(id, 3).map((variant) => ({ id, variant, status: "PASS", steps: [] }))),
+    .flatMap((id) => variants(id, 3).map((variant) => passing(id, variant, mode))),
 });
 test("one failure fails all of that scenario, never all of its siblings", () => {
   const raw = sample();
   raw.results.find((r) => r.id === "M2").status = "FAIL";
   raw.results.find((r) => r.id === "U8").status = "REVIEW";
   const { metrics } = score(raw);
-  assert.equal(metrics.attempts.total, 52);
-  assert.equal(metrics.overall.passed, 37);
+  assert.equal(metrics.attempts.total, 56);
+  assert.equal(metrics.overall.passed, 41);
   assert.equal(metrics.critical.failed, 1);
   assert.equal(metrics.ready, false);
   assert.equal(metrics.scenarios.find((s) => s.id === "M2").mixed, true);
@@ -37,6 +51,87 @@ test("missing trials block release, offline excludes paid checks", () => {
   assert.equal(score(raw).metrics.complete, false);
   assert.equal(score(sample("offline")).metrics.overall.total, 24);
   assert.equal(score(sample("offline")).metrics.ready, false);
+});
+
+test("an explicit skipped trial or step cannot be hidden by passing siblings", () => {
+  assert.equal(score(sample()).metrics.ready, true);
+  for (const key of ["trial", "step", "empty", "unknown"]) {
+    const raw = sample();
+    const second = raw.results[1];
+    if (key === "trial") second.status = "NOT RUN";
+    if (key === "step") second.steps[0].status = "NOT RUN";
+    if (key === "empty") second.steps = [];
+    if (key === "unknown") second.status = "UNKNOWN";
+    const { metrics } = score(raw);
+    assert.equal(metrics.ready, false);
+    assert.equal(metrics.complete, false);
+    assert.notEqual(metrics.scenarios[0].status, "PASS");
+  }
+});
+
+test("completion, answer quality, grounding and provider grades have distinct denominators", () => {
+  const offline = score(sample("offline")).metrics;
+  assert.equal(offline.functional.passed, 24);
+  for (const key of ["completion", "correctness", "grounding", "graded"])
+    assert.equal(offline[key].pct, null);
+  const raw = sample();
+  const row = raw.results.find((r) => r.id === "G3");
+  row.steps.at(-1).status = "FAIL";
+  const { metrics } = score(raw);
+  assert.equal(metrics.completion.passed, 68);
+  assert.equal(metrics.correctness.passed, 68);
+  assert.equal(metrics.grounding.passed, 4);
+  assert.equal(metrics.grounding.total, 5);
+  assert.equal(metrics.controlCalls, 9);
+  assert.equal(metrics.ready, false);
+  const grade = row.steps.find((s) => s.judgeSubmitted);
+  Object.assign(grade, { status: "BLOCKED", judgeSubmitted: false });
+  const interrupted = score(raw).metrics;
+  assert.equal(interrupted.graded.total, 67);
+  assert.equal(interrupted.correctness.skipped, 1);
+  assert.ok(interrupted.correctness.pct < 100);
+  assert.equal(interrupted.ready, false);
+  raw.results = [];
+  const missing = score(raw).metrics;
+  assert.equal(missing.correctness.pct, null);
+  assert.equal(missing.grounding.pct, null);
+  assert.equal(missing.functional.pct, null);
+});
+
+test("missing calibration controls and inconsistent provider usage block readiness", () => {
+  const raw = sample();
+  raw.usage = { judge: 77 };
+  assert.equal(score(raw).metrics.ready, true);
+  raw.usage.judge--;
+  assert.equal(score(raw).metrics.ready, false);
+  raw.results.find((r) => r.id === "J1").steps.pop();
+  const { metrics } = score(raw);
+  assert.equal(metrics.graded.total, 68);
+  assert.equal(metrics.controlCalls, 8);
+  assert.equal(metrics.complete, false);
+  assert.equal(metrics.ready, false);
+});
+
+test("a judge blocked before dispatch is not counted as submitted", async () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict";
+    const { Case } = await import("./frontend/eval/suite.mjs");
+    const { usage } = await import("./frontend/eval/runtime.mjs");
+    usage.judge = 1;
+    const c = new Case("G1", "live 1");
+    await c.grade("question", "reference", "answer");
+    assert.equal(c.steps[0].judgeSubmitted, false);
+    assert.equal(c.steps[0].status, "BLOCKED");
+  `,
+    ],
+    { encoding: "utf8", env: { EVAL_CALLS: "1", SARVAM_API_KEY: "offline-placeholder" } },
+  );
+  assert.equal(child.status, 0, child.stderr);
 });
 test("reviews retain originals and must match the step", () => {
   const raw = sample();
@@ -148,7 +243,7 @@ test("an in-place data change invalidates prior evidence even with the same fixt
     const lab = new Lab(tmp, true);
     lab.api = async (route) => {
       assert.equal(route, "bindings");
-      return [{chatId:"chat", datasetId:"support"}];
+      return [{ chatId: "chat", datasetId: "support" }];
     };
     assert.equal(await lab.fixtureVersion("missing"), undefined);
     const stamp = await lab.fixtureVersion("chat");
@@ -264,7 +359,7 @@ test("temporary override includes earlier preference evidence and detects an ove
 
 test("focused evidence stays separate from the full release gate", () => {
   const data = { mode: "focused", repeats: 1, finished: "done", results: [] };
-  for (const id of ["D1", "D5"]) data.results.push({ id, variant: "live 1", status: "PASS", steps: [] });
+  for (const id of ["D1", "D5"]) data.results.push(passing(id, "live 1", "focused"));
   const { metrics } = score(data);
   assert.equal(metrics.overall.total, 2);
   assert.equal(metrics.attempts.passed, 2);
@@ -278,6 +373,49 @@ test("focused evidence stays separate from the full release gate", () => {
   );
   assert.equal(single.attempts.total, 1);
   assert.equal(single.ready, false);
+});
+
+test("saved follow-up is bound to the original turn and requires fresh evidence from the CLI", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "saved-evidence-"));
+  try {
+    const lab = new Lab(tmp, false);
+    const table = "|Queue|Met|Total|Rate|\n|---|---|---|---|\n";
+    const original = "Returns: 240/300 = 80%";
+    const replies = [
+      table + "|Orders|285|300|95%|\n|Payments|270|300|90%|\n|Delivery|255|300|85%|\n|Returns|240|300|80%|",
+      original,
+      "Saved.",
+    ];
+    const sql = { kind: "TOOL", name: "execute_readonly_sql", status: "COMPLETED" };
+    let turn = 0;
+    lab.upload = async () => "support";
+    lab.chat = async () => "chat";
+    lab.submit = async () => ({ id: "turn-" + turn++ });
+    lab.done = async (id) => ({ run: { id, status: "COMPLETED", answer: replies.shift() }, trace: [sql] });
+    lab.snap = async () => ({ run: { answer: original } });
+    lab.api = async (route, input) => {
+      assert.equal(route, "questions");
+      assert.equal(input.runId, "turn-1");
+      return { id: "save" };
+    };
+    const answer = table + "|Returns|320|240|75.00%|";
+    lab.cli = async (savedQuestionId) => ({
+      code: 0,
+      id: "cli",
+      text: answer,
+      snap: { run: { id: "cli", source: "CLI", savedQuestionId, answer, status: "COMPLETED" }, trace: [] },
+    });
+    const c = new Case("M5", "test");
+    c.grade = async () => {};
+    await runMemory(lab, c, "M5");
+    assert.equal(c.steps.find((s) => s.runId === "cli").savedQuestionId, "save");
+    assert.deepEqual(
+      c.steps.filter((s) => s.status === "FAIL").map((s) => s.label),
+      ["Fresh SQL for the selected saved question", "Returns · 240/320 = 75%"],
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("focused transport bounds requests and stops on missing usage, even with high environment limits", () => {
@@ -327,7 +465,7 @@ test("report flags a regression against the previous comparable run and escapes 
     const data = {
       ...sample(),
       started: "2026-01-01",
-      schema: 1,
+      schema,
       seed: 431,
       model: "first",
       judgeModel: "fixed",
@@ -353,6 +491,9 @@ test("report flags a regression against the previous comparable run and escapes 
     assert.ok(!html.includes("<script>unexpected()"));
     data.judgeModel = "different";
     assert.match(save("2026-01-03"), /First comparable run/);
+    data.schema = schema - 1;
+    assert.throws(() => save("2026-01-04"), /Incompatible evaluation version/);
+    assert.ok(!fs.existsSync(path.join(tmp, "2026-01-04", "report.html")));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -362,13 +503,14 @@ test("SQLite evidence review cannot inflate judge acceptance", () => {
   const raw = sample();
   const row = raw.results[0];
   row.status = "FAIL";
-  row.steps = [{ status: "FAIL", judge: "FAIL", expected: "Mean time", label: "Orders" }];
+  const index = row.steps.findIndex((s) => s.judgeSubmitted);
+  Object.assign(row.steps[index], { status: "FAIL", judge: "FAIL", expected: "Mean time", label: "Orders" });
   const audit = {
     reviews: [
       {
         id: row.id,
         variant: row.variant,
-        index: 0,
+        index,
         source: "SQLite",
         original: "FAIL",
         status: "PASS",
@@ -377,6 +519,41 @@ test("SQLite evidence review cannot inflate judge acceptance", () => {
     ],
   };
   const { metrics } = score(raw, audit);
-  assert.equal(metrics.graded.passed, 0);
+  assert.equal(metrics.graded.failed, 1);
   assert.equal(metrics.overall.failed, 0);
+});
+
+test("column identity matters even when each row contains all expected numbers", () => {
+  const valid = (fn, text) => {
+    const c = new Case("D1", "local");
+    fn(c, text, { Test: { met: 2, total: 5, pct: 40 } });
+    return c.steps.every((s) => s.status === "PASS");
+  };
+  const table = "|Queue|Met|Total|Rate|\n|---|---|---|---|\n";
+  assert.ok(valid(validateSLA, table + "|Test|2|5|40%|"));
+  assert.ok(!valid(validateSLA, table + "|Test|5|2|40%|"));
+  assert.ok(!valid(validateSLA, table + "|Test|2|5|40%|\n|Test|5|2|40%|"));
+  assert.ok(valid(validateSLA, table.replace("Met|Total", "Total|Met") + "|Test|5|2|40%|"));
+  const paid = "|Category|Paid INR|Cancelled INR|\n|---|---|---|\n";
+  assert.ok(valid(verifyRevenue, paid + "|Books|1200|0|\n|Audio|2500|7500|"));
+  assert.ok(!valid(verifyRevenue, paid + "|Books|0|1200|\n|Audio|7500|2500|"));
+});
+
+test("ranking requires the correct order, percentages and explanation", () => {
+  const accepts = (text) => {
+    const c = new Case("D5", "local");
+    validateRecommendation(c, text, { Returns: { pct: 80 }, Delivery: { pct: 85 }, Orders: { pct: 95 } });
+    return c.steps.every((s) => s.status === "PASS");
+  };
+  const ranked = "1. Returns at 80%\n2. Delivery at 85%";
+  assert.ok(!accepts(ranked));
+  assert.ok(!accepts("1. Delivery 85%\n2. Returns 80%"));
+  assert.ok(!accepts("1. Delivery 85%\n2. Returns 80%\nBoth have the lowest rates."));
+  assert.ok(!accepts("2. Returns 80%\n1. Delivery 85%\nBoth have the lowest rates."));
+  assert.ok(accepts(ranked + "\nThese two have the lowest on-time rates."));
+  assert.ok(
+    accepts(
+      "Prioritize the two lowest rates.\n1. Returns at 80% had the lowest rate.\n2. Delivery at 85% was next.",
+    ),
+  );
 });

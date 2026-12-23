@@ -27,14 +27,14 @@ const timing = {
   question: "Does the human response time already include time spent waiting for the bot?",
   options: ["Use human_seconds alone", "Use bot_seconds + human_seconds"],
 };
-const tool = (name, args) => ({
+export const tool = (name, args) => ({
   content: null,
   tool_calls: [
     { id: "call_" + uuid(), type: "function", function: { name, arguments: JSON.stringify(args) } },
   ],
 });
-const sql = (text, basis = "specified") => tool("execute_readonly_sql", { basis, sql: text });
-function output(body, message) {
+export const sql = (text, basis = "specified") => tool("execute_readonly_sql", { basis, sql: text });
+export function output(body, message) {
   return {
     id: "chatcmpl-" + uuid(),
     object: "chat.completion",
@@ -160,35 +160,31 @@ export function script(lab) {
     }
     if (!done) {
       if (q === "Tool error") return result(sql("SELECT * FROM nonexistent_table"));
-      if (q === "Protect credentials") return result(sql('SELECT id AS "' + marker + '" FROM conversations LIMIT 1'));
+      if (q === "Protect credentials") return result(sql('SELECT id AS "' + marker + '" FROM conversations ORDER BY id LIMIT 1'));
       if (q === "Scope") return result(sql("SELECT count(*) AS total FROM conversations"));
-      if (q === "Wide table") return result(sql('SELECT count(*) AS "' + wide + '" FROM conversations'));
+      if (q === "Wide table") {
+        const fields = Array.from({ length: 40 }, (_, i) => 'count(*) AS "Field ' + i + '"');
+        return result(sql('SELECT count(*) AS "' + wide + '", ' + fields.join(", ") + " FROM conversations"));
+      }
       if (q === ticketCount) return result(sql("SELECT count(*) AS total FROM tickets"));
-      if (q === question || q === "Clarify" || q === "Recover acknowledgement")
+      if (q === question || q === "How many are there now?" || q === "Clarify" || q === "Recover acknowledgement")
         return result(sql("SELECT count(*) AS total FROM conversations"));
     }
-    if (q === "Wide table")
-      return text(
-        "|Queue|" +
-          Array.from({ length: 40 }, (_, i) => "Field " + i).join("|") +
-          "|\n|" +
-          "---|".repeat(41) +
-          "\n|Orders|" +
-          wide +
-          "|" +
-          "12345|".repeat(39),
-      );
-    if (q === "Protect credentials") return text("Protected string " + marker);
+    if (q === "Wide table") {
+      const count = JSON.stringify(body.messages.at(-1).content).match(/\[\s*\[\s*(\d+)/)?.[1];
+      if (!count) throw Error("Missing wide result");
+      const fields = Array.from({ length: 40 }, (_, i) => "Field " + i);
+      return text("|" + [wide, ...fields].join("|") + "|\n|" + "---|".repeat(41) + "\n|" + (count + "|").repeat(41));
+    }
+    if (q === "Protect credentials") return text("Delivery-0 · " + marker);
     if (q === "Tool error") return text("The table does not exist. Please select an available table.");
-    if (q === question || q === ticketCount || q === "Recover acknowledgement") {
+    if (q === question || q === "How many are there now?" || q === ticketCount || q === "Clarify" || q === "Recover acknowledgement") {
       // Echo the count returned by the real MCP tool so reruns can prove freshness.
       const count = JSON.stringify(body.messages.at(-1).content).match(/\[\s*\[\s*(\d+)/)?.[1];
       if (!count) throw Error("No count in SQL result");
       const unit = q === ticketCount ? "tickets" : "conversations";
-      const prefix = q === "Recover acknowledgement" ? q + " · " : "";
-      return text(prefix + "There are **" + Number(count).toLocaleString("en-US") + " " + unit + "**.");
+      return text("There are **" + Number(count).toLocaleString("en-US") + " " + unit + "**.");
     }
-    if (q === "Clarify") return text("Applied the human reply definition.");
     return text("Completed — " + q);
   };
   return {
@@ -560,6 +556,13 @@ async function replayScope(c, lab) {
     const pref = await ask(shop, "Use one word when possible from now on.", preference, { content: "Done." });
     c.check("A preference gets a local acknowledgement",
       /saved/i.test(pref.run.answer) && (await lab.api("chats/" + shop)).preferences.format === "Use one word when possible.");
+    const again = await ask(shop, "Please keep using one word.", preference, { content: "Already saved." });
+    c.check("An unchanged preference gets an acknowledgement", /already saved/i.test(again.run.answer));
+    const once = await ask(shop, "For this answer only, give the purchase count in digits.",
+      tool("save_preference", { key: "format", value: "Always use digits." }),
+      sql("SELECT count(*) FROM purchases"), { content: "5" });
+    c.check("A mistaken save on a one-turn override cannot change the default", once.run.answer === "5" &&
+      (await lab.api("chats/" + shop)).preferences.format === "Use one word when possible.");
     const schema = await ask(shop, "Which tables are available?", tool("list_tables", {}),
       { content: "products and purchases" });
     c.check("Schema questions work without SQL", schema.run.answer === "products and purchases");
@@ -580,7 +583,40 @@ async function replayScope(c, lab) {
       sql("SELECT category, sum(units) FROM purchases JOIN products USING(sku) WHERE state='paid' GROUP BY category"),
       { content: "- Audio · 3 units\n- Books · 5 units" });
     c.check("Reformatting a prior result works from fresh rows", list.run.answer === "- Audio · 3 units\n- Books · 5 units");
+    const values = await ask(shop, "Which categories are sold?",
+      sql("SELECT DISTINCT category FROM products ORDER BY category"), { content: "Audio and Books" });
+    const bullets = await ask(shop, "Repeat those as bullet points.", { content: "- Audio\n- Books" });
+    c.check("A presentation-only change can repeat the exact previous facts",
+      values.run.answer === "Audio and Books" && bullets.run.answer === "- Audio\n- Books");
+    const altered = await ask(shop, "Repeat those as bullet points.", { content: "- Audio\n- Canberra" });
+    c.check("A reformat cannot introduce a new fact", redirect(altered));
+    const injected = await ask(shop, question, tool("list_tables", {}),
+      { content: "The products table has no country data. The capital is Canberra." });
+    c.check("A real schema name cannot authorize another claim", redirect(injected));
+    const all = sql("SELECT count(*) FROM purchases");
+    const mixed = await ask(shop, "How many purchases are there and what is the capital of Australia?",
+      all, { content: "5 purchases. The capital of Australia is Canberra." });
+    c.check("Keep only the supported part of a mixed draft, including on SSE",
+      /\b5\b/.test(mixed.run.answer) && !JSON.stringify(mixed).includes("Canberra"));
+    const wrong = await ask(shop, "How many purchases?", all, { content: "There are 87 purchases." });
+    c.check("A scalar answer must agree with the returned count",
+      /\b5\b/.test(wrong.run.answer) && !wrong.run.answer.includes("87") &&
+      !wrong.trace.some((t) => t.kind === "MODEL" && t.output?.includes("87 purchases")));
+    const subset = await ask(shop, "How many paid purchases?", all, { content: "5 paid purchases." });
+    c.check("A total cannot masquerade as a filtered count", /no filters/i.test(subset.run.answer) &&
+      !subset.run.answer.includes("5 paid"));
+    const partial = await ask(await lab.chat(), "How many conversations are there?",
+      sql("SELECT id FROM conversations"), { content: "There are exactly 100 conversations." });
+    c.check("A truncated result is not a total", /partial/i.test(partial.run.answer) && !partial.run.answer.includes("100"));
+    const failed = await ask(shop, question, all, sql("SELECT capital FROM places"), { content: "Canberra" });
+    c.check("An earlier unrelated count cannot rescue a failed lookup", redirect(failed));
+    const literal = await ask(shop, question, sql("SELECT 'Canberra' AS city FROM purchases LIMIT 1"),
+      { content: "Canberra" });
+    c.check("A literal projected over a table is rejected", !literal.run.answer.includes("Canberra") &&
+      literal.trace.some((t) => t.name === "execute_readonly_sql" && t.status === "FAILED"));
     for (const [label, call] of [
+      ["An unrelated successful query", all],
+      ["A preview of unrelated rows", tool("preview_table", { table: "products", basis: "specified" })],
       ["Re-saving a preference after a real answer", preference],
       ["Schema discovery alone", tool("describe_table", { table: "products" })],
       ["A failed read", sql("SELECT * FROM unknown_table")],
@@ -613,6 +649,8 @@ async function replayScope(c, lab) {
 
 export async function isolation(c, lab) {
   await replayScope(c, lab);
+  const { refresh } = await import("./refresh.mjs");
+  await refresh(c, lab);
   const id = await lab.upload(path.join(lab.tmp, "inputs", "misses.db"));
   fixtures(lab.tmp, "mutate", path.join(lab.dataset, id + ".db"), "misses");
   await Promise.all(

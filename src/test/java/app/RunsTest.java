@@ -218,15 +218,12 @@ class RunsTest {
         contexts.clear();
         offersTools.clear();
         var third = turn(chat,"One more");
-        nextCall().complete("Earlier summary");
         nextCall().complete("Final answer");
         await(third,"COMPLETED");
-        assertTrue(contexts.remove().contains(AnswerChecks.SAVED));
         var latest = contexts.remove();
         assertTrue(latest.contains(AnswerChecks.SCOPE) && !latest.contains(AnswerChecks.SAVED));
-        assertEquals(2, offersTools.size());
-        offersTools.remove();
-        assertFalse(offersTools.remove(), "Compaction leaves only the final model call");
+        assertEquals(List.of(true), List.copyOf(offersTools), "A tight budget reserves a tool dispatch");
+        assertFalse(get("/"+third+"/snapshot").toString().contains("COMPACTION"));
     }
 
     @Test void liveLimitAcrossClients() throws Exception {
@@ -776,7 +773,7 @@ class RunsTest {
     @Test void toolTextOnFinalCallAfterClarificationFailsWithoutReplay() throws Exception {
         boot(1);
         var limits = settings();
-        var values = limits.withObject("/values").put("maxModelCalls",2);
+        var values = limits.withObject("/values").put("maxModelCalls",3);
         post(runs.resolve("settings"),Map.of("version",limits.get("version"),"values",values),200);
         var chat = UUID.randomUUID();
         var id = turn(chat,"Who is the best player?");
@@ -785,16 +782,35 @@ class RunsTest {
         await(id,"WAITING_FOR_USER");
         var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
         post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","Career points"),202);
+        tool("save_preference",Map.of("key","format","value","short"));
+        nextCall().complete("save");
         nextCall().complete(TOOL_TEXT);
         var failed = await(id,"FAILED");
         assertFalse(failed.hasNonNull("answer"));
         assertTrue(failed.path("error").asText().contains("retry"));
         var snap = get("/"+id+"/snapshot");
         assertFalse(snap.toString().contains("DSML"));
-        assertEquals("FAILED",snap.at("/trace/4/status").asText());
-        assertEquals(List.of(true,false), List.copyOf(offersTools));
-        assertEquals(2,calls.get());
+        assertEquals("FAILED",snap.at("/trace/7/status").asText());
+        assertEquals(List.of(true,true,false), List.copyOf(offersTools));
+        assertEquals(3,calls.get());
         assertTrue(server.getBean(RunStore.class).memory.recent(chat).isEmpty());
+    }
+
+    @Test void clarificationWithNoQueryBudgetFailsBeforeAnotherCall() throws Exception {
+        boot(1);
+        var limits = settings();
+        var values = limits.withObject("/values").put("maxModelCalls",2);
+        post(runs.resolve("settings"),Map.of("version",limits.get("version"),"values",values),200);
+        var id = turn(UUID.randomUUID(),"What is the latency?");
+        tool("ask_user",Map.of("question","Which clock?","options",List.of()));
+        nextCall().complete("ask");
+        await(id,"WAITING_FOR_USER");
+        var call = get("/"+id+"/snapshot").at("/pending/callId").asText();
+        post(URI.create(runs+"/"+id+"/reply"),Map.of("callId",call,"answer","Elapsed"),202);
+        var failed = await(id,"FAILED");
+        assertTrue(failed.path("error").asText().contains("call budget"));
+        assertFalse(failed.hasNonNull("answer"));
+        assertEquals(1,calls.get());
     }
 
     @Test void toolTextGetsAtMostOneCorrectionBeforeMarkdownFormatting() throws Exception {

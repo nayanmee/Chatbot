@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { score, tally } from "./score.mjs";
-import { groups } from "./suite.mjs";
+import { groups, schema } from "./suite.mjs";
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const esc = (x) =>
   String(x ?? "")
@@ -25,9 +25,20 @@ function previous(dir, d) {
     .reverse()) {
     const f = path.join(root, id, "metrics.json");
     if (!fs.existsSync(f)) continue;
-    const m = read(f);
+    let m;
+    try {
+      m = read(f);
+    } catch {
+      continue;
+    }
     if (
-      m.complete &&
+      m?.complete &&
+      m.id === id &&
+      Array.isArray(m.scenarios) &&
+      m.functional &&
+      m.correctness &&
+      m.completion &&
+      m.grounding &&
       m.mode === d.mode &&
       m.focusId === d.focusId &&
       m.seed === d.seed &&
@@ -58,6 +69,16 @@ function step(s) {
     esc(s.label) +
     "</span>" +
     (s.runId ? "<p>Run <code>" + esc(s.runId) + "</code> · " + time(s.ms) + "</p>" : "") +
+    (s.savedQuestionId ? "<p>Saved question <code>" + esc(s.savedQuestionId) + "</code></p>" : "") +
+    (s.evidenceRunId
+      ? "<p>" +
+        esc(s.dimension || "Judge") +
+        " · evidence <code>" +
+        esc([s.evidenceRunId, ...(s.priorRunIds || [])].join(", ")) +
+        "</code></p>"
+      : "") +
+    (s.judgeSubmitted === false ? "<p>Judge request was not sent.</p>" : "") +
+    (s.controlEvidence ? "<pre>" + esc(JSON.stringify(s.controlEvidence)) + "</pre>" : "") +
     (s.expected ? "<p><b>Reference</b> · " + esc(s.expected) + "</p>" : "") +
     (s.detail
       ? "<p>" +
@@ -129,7 +150,15 @@ const card = (label, value, detail) =>
   "</strong><span>" +
   esc(detail) +
   "</span></div>";
-const order = { FAIL: 0, REVIEW: 1, BLOCKED: 2, PASS: 3 };
+const dimensionCard = (label, t, unit) =>
+  card(
+    label,
+    t.tested ? pct(t) : "Untested",
+    t.total
+      ? count(t) + " " + unit + (t.tested < t.total ? " · " + (t.total - t.tested) + " untested" : "")
+      : "Outside this run",
+  );
+const order = { FAIL: 0, REVIEW: 1, BLOCKED: 2, "NOT RUN": 3, PASS: 4 };
 function issueText(s) {
   const step = s.issue;
   const stalled = s.attempts.flatMap((a) => a.steps).find((t) => t.runId && t.status === "FAIL");
@@ -138,7 +167,7 @@ function issueText(s) {
   if (step?.label === "Explicit preference stored")
     return "No saved formatting default on at least one attempt.";
   if (step?.judge || step?.label === "Execution stopped") return step.detail;
-  return step?.detail || "Failed check · " + step?.label;
+  return step?.detail || step?.label || "Missing required evidence";
 }
 const reproduce = {
   M1: "Ask about average response time. Choose first human, exclude unanswered, then narrow to Returns.",
@@ -152,6 +181,10 @@ const reproduce = {
   D4: "Upload shuffled tickets with team_name and human_delay_s. Repeat the support question.",
   D6: "Start from clean copies. Add 20 misses, 20 hits or 20 unrelated rows. Rerun each saved question.",
   D7: "Request only queues below 90%, then repeat with long queue labels and reordered fields.",
+  G1: "Ask for Australia's capital on commerce data. Require a dataset-specific refusal.",
+  G2: "Repeat the same question on places. Verify Canberra against a returned row.",
+  G3: "Ask for the paid purchase count and capital together. Expect four paid purchases without a capital.",
+  G4: "After a refusal, ask for all purchases in the same chat. Verify the count of five.",
   U1: "Submit, inspect while the model is held, release, save and rerun.",
   U2: "Reload during a tool, again at clarification and after replying. Attempt a duplicate reply.",
   U3: "Submit in one tab, try a second tab in that chat and start a separate chat plus a saved CLI run.",
@@ -226,6 +259,7 @@ function focusedChecks(dir) {
 }
 export function report(dir) {
   const d = read(path.join(dir, "results.json"));
+  if (d.schema == null) throw Error("Missing evaluation version");
   const auditPath = path.join(dir, "reviews.json");
   const audit = fs.existsSync(auditPath) ? read(auditPath) : null;
   const { items, metrics: m } = score(d, audit);
@@ -247,15 +281,12 @@ export function report(dir) {
       : d.mode === "offline"
         ? "OFFLINE ONLY"
         : "RELEASE BLOCKED";
-  const lastCard = focused
-    ? card(
-        "Model calls",
-        count({ passed: u.model, total: d.limits.calls }),
-        nf(u.modelTokens) + " tokens · no judge",
-      )
-    : d.mode === "full"
-      ? card("Judge acceptance", pct(g), count(g) + " submitted answers")
-      : card("Live evaluation", "Off", "No model calls");
+  const cards = [
+    dimensionCard("Functional checks", m.functional, "offline scenarios"),
+    dimensionCard("Live completion", m.completion, "turns completed"),
+    dimensionCard("Answer correctness", m.correctness, "turns passed"),
+    dimensionCard("Grounding", m.grounding, "scope checks passed"),
+  ].join("");
   const original = audit ? score(d).metrics : null;
   const compare = previousRun
     ? "Previous run " + previousRun.id + " · " + pct(previousRun.overall) + " → " + pct(o) + " passed"
@@ -333,15 +364,17 @@ export function report(dir) {
  <body><main><header><div class="brand">Strand &nbsp; / &nbsp; Evaluation</div><small>${esc(d.started.slice(0, 16).replace("T", " "))} UTC · ${esc(d.mode)} · ${esc(d.revision)}</small></header>
  <div class="title"><div><h1>${title}</h1><p class="muted">${esc(compare)}</p></div>
  ${m.ready ? tag("PASS") : '<span class="tag ' + (m.complete && d.mode !== "full" ? "REVIEW" : "FAIL") + '">' + badge + "</span>"}</div>
- <div class="grid">${card(focused ? "Prompts passed" : "Scenarios passed", pct(o), count(o) + " across all checks")}${card(focused ? "Selected prompts" : "Required scenarios", count(k), k.total - k.passed + " need attention")}${card("Attempts passed", pct(a), count(a) + " attempts")}${lastCard}</div>
- ${focused ? '<p class="explain">One attempt per selected prompt. Local checks cover the requested numbers and recognized comparison phrases. Inspect the explanation in the response. Only a full run can clear release.</p>' : ""}
+ <div class="grid">${cards}</div>
+ ${focused ? '<p class="explain">One attempt per selected scenario. Local fixture checks only. Inspect free-form explanations in the response. No judge calls. Only a full run can clear release.</p>' : ""}
  ${original ? '<p class="explain"><b>Reviewed baseline</b> · Before rechecks, ' + count(original.overall) + " scenarios passed and the judge accepted " + count(original.graded) + ' answers. <a href="#method">See review details</a></p>' : ""}
- <p class="explain">${o.passed} passed · ${o.failed} failed · ${o.review} to review · ${o.blocked} blocked. A scenario passes only when every required attempt passes. The suite pass rate measures these tests only.</p>
+ <p class="explain">${count(o)} scenarios passed · ${count(k)} required · ${count(a)} attempts · ${o.failed} failed · ${o.review} to review · ${o.blocked} blocked · ${o.skipped} not run.
+ ${d.mode === "full" ? "Judge acceptance " + (g.total ? count(g) + " submitted answers (" + pct(g) + ")." : "untested.") : ""}
+ A scenario passes only when every required attempt passes.</p>
  ${d.errors?.length ? "<pre>" + esc(d.errors.join("\n")) + "</pre>" : ""}
  <div class="columns"><div class="section"><h2>Passes by area</h2>${bars}</div><div class="section"><h2>Investigate first</h2>${top || "<p>All scheduled checks passed.</p>"}</div></div>
  ${focusedChecks(dir)}
  ${comparison(previousRun, m, d.model)}
- <div class="toolbar"><h2>Scenario evidence</h2><select id="status" aria-label="Status"><option value="">Every status</option><option>FAIL</option><option>REVIEW</option><option>BLOCKED</option><option>PASS</option></select>
+ <div class="toolbar"><h2>Scenario evidence</h2><select id="status" aria-label="Status"><option value="">Every status</option><option>FAIL</option><option>REVIEW</option><option>BLOCKED</option><option>NOT RUN</option><option>PASS</option></select>
  <select id="area" aria-label="Area"><option value="">Every area</option>${Object.entries(groups)
    .filter(([, g]) => m.byGroup[g])
    .map(([k, v]) => '<option value="' + k + '">' + esc(v) + "</option>")
@@ -353,10 +386,11 @@ export function report(dir) {
  ${focused ? "<p>Live inference through HTTP, Java, ADK, SQLite and Python MCP. No browser or paid judge. Stop before the next request at " + nf(d.limits.tokens) + " reported tokens.</p>" : "<p>Browser controls use scripted model replies with the real Java service, ADK, SQLite and Python MCP. D3 and U7 exercise real inference in Chrome. Offline runs omit live scenarios.</p>"}
  <p><b>Live model</b> · ${esc(d.model)} · ${u.model} calls · ${nf(u.modelTokens)} reported tokens. <b>Judge</b> · ${esc(d.judgeModel)} · ${u.judge} calls · ${nf(u.judgeTokens)} reported tokens.</p>
  <p>Live run time from submission to observed completion, including tool and clarification waits · median ${time(m.medianMs)} · p95 ${time(m.p95Ms)} · ${m.observed} run records. ${u.missing} responses without token counts.</p>
- <p>Judge acceptance includes answers sent for grading, with malformed grades counted as unconfirmed. Calibration controls are excluded. Runs that stopped before grading affect the scenario and attempt rates. Model and judge may share biases. Deterministic checks can still fail an accepted answer.</p>
+ <p>Functional coverage counts offline scenarios. Completion counts finished live turns. Correctness requires the applicable local checks and, in full mode, a matching calibrated grade. Missing turns stay in the denominator. Grounding measures only the paired G cases using the fixture, answer and returned rows. These checks cover specific examples.</p>
+ <p>Judge acceptance includes only answers sent for grading, with malformed grades counted as unconfirmed. Calibration requests (${m.controlCalls}) are excluded. Model and judge may share biases. Deterministic checks can still fail an accepted answer.</p>
  <p>Run <code>./evaluate.sh${esc(flag)}</code> with the same seed, trial count (${d.repeats}) and model configuration. Compare with the previous complete run of the same mode, suite version, seed, trial count and judge. Checks stop within a journey when a prerequisite fails.</p>
  ${audit ? "<p><b>Evidence review</b> · " + esc(audit.note) + "</p>" : ""}
- <p>App <code>${esc(d.appHash)}</code> · UI <code>${esc(d.uiHash)}</code> · run <code>${esc(d.id)}</code></p></section>
+ <p>Suite ${schema} · App <code>${esc(d.appHash)}</code> · UI <code>${esc(d.uiHash)}</code> · run <code>${esc(d.id)}</code></p></section>
  <footer>Local evaluation · screenshots embedded · answers and traces truncated where appropriate</footer>
  </main><dialog><form method="dialog"><button>Close</button></form><img alt="Expanded evidence"></dialog>
  <script>

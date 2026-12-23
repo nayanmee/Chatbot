@@ -1,6 +1,8 @@
 package app;
 
 import org.junit.jupiter.api.Test;
+import java.util.List;
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AnswerQualityTest {
@@ -8,6 +10,55 @@ class AnswerQualityTest {
     private static final String TABLE = "| Site | Output (kWh) |\n|:---|---:|\n| East | 420 |\n| West | 320 |";
     private static final String MAPPING = "Using `site_code` as the site, I summed `energy_kwh`. Missing days were excluded.";
     private static final String NOTE = "Two meters had no readings.";
+
+    @Test void scopeUsesValuesNotAliasesOrUnrelatedSentences() {
+        var checks = new AnswerChecks();
+        checks.completed("execute_readonly_sql",Map.of(),Map.of("text_output",List.of(Map.of(
+            "columns",List.of("fabricated"),"rows",List.of(List.of("Pear"),List.of("Plum"))))));
+        assertEquals(AnswerChecks.SCOPE,checks.fallback("Fabricated"));
+        assertEquals(AnswerChecks.SCOPE,checks.fallback("Pear and Plum. A new unsupported claim."));
+        assertEquals(AnswerChecks.SCOPE,checks.fallback("Pearson"));
+        assertNull(checks.fallback("Pear and Plum"));
+        var stats = new AnswerChecks();
+        stats.completed("execute_readonly_sql",Map.of(),Map.of("text_output",List.of(Map.of(
+            "columns",List.of("site","mean"),"rows",List.of(List.of("North",13.236))))));
+        assertNull(stats.fallback("North averaged 13.24 kWh."));
+        assertEquals(AnswerChecks.SCOPE,stats.fallback("North averaged 98 kWh."));
+        var years = new AnswerChecks();
+        years.completed("execute_readonly_sql",Map.of(),Map.of("text_output",List.of(Map.of(
+            "columns",List.of("Year 1","Year 2"),"rows",List.of(List.of(420,420))))));
+        assertNull(years.fallback("|Year 1|Year 2|\n|---|---|\n|420|420|"));
+        assertEquals(AnswerChecks.SCOPE, years.fallback("|Year 1|Year 2|\n|---|---|\n|420|320|"));
+    }
+
+    @Test void countRejectsUnsupportedScopeButPreservesUnqualifiedReplies() {
+        var data = Map.of("text_output",List.of(Map.of("columns",List.of("n"), "rows",List.of(List.of(1200)),
+            "tables",List.of("devices"),"countScope","all")));
+        var total = new AnswerChecks("How many devices across all types? Give just the count.","");
+        total.completed("execute_readonly_sql",Map.of(),data);
+        assertNull(total.fallback("1,200"));
+        assertNull(total.fallback("There are **1,200 devices**."));
+        assertFalse(total.fallback("There are 9,999 devices.").contains("9,999"));
+        var part = new AnswerChecks("How many active devices?","");
+        part.completed("execute_readonly_sql",Map.of(),data);
+        assertTrue(part.fallback("1,200").contains("no filters"));
+        assertFalse(part.fallback("1,200 active devices").contains("active"));
+    }
+
+    @Test void schemaDiscoveryChecksTheFullSizeAndKeepsRealNames() {
+        var page = Map.of("columns",List.of("name","type"),
+                "rows",List.of(List.of("task_description","TEXT"), List.of("risk_assessment","REAL")),
+                "truncated",true,"total",101,"nextOffset",2);
+        var fields = new AnswerChecks();
+        fields.completed("describe_table",Map.of("table","sqlitemetrics"),Map.of("text_output",List.of(page)));
+        assertNull(fields.fallback("sqlitemetrics has 101 columns."));
+        assertTrue(fields.fallback("sqlitemetrics has 2 columns.").contains("101 columns"));
+        String names = "sqlitemetrics contains task_description and risk_assessment";
+        assertEquals(names,Memory.clean(names));
+        assertNull(fields.fallback(names));
+        assertEquals("token count",Memory.clean("token count"));
+        assertFalse(Memory.clean("Authorization: Bearer synthetic-credential").contains("synthetic"));
+    }
 
     @Test void onlyRequestedResultsRemainAcrossDatasets() {
         String draft = "**Sites over 300 kWh**\n\n" + TABLE

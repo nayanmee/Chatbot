@@ -170,9 +170,10 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
       isDeepStrictEqual(await p.locator(".bubble").allInnerTexts(), [before, question]) &&
       (await active(p).locator(".answer").innerText()).includes("1,220"),
   );
-  const follow = await ask(p, "Follow up on this result");
+  const follow = await ask(p, "How many are there now?");
   await p.locator(".answer").nth(2).waitFor();
-  const context = (await lab.done(follow.id)).trace.find((t) => t.kind === "MODEL").input;
+  const fresh = await lab.done(follow.id);
+  const context = fresh.trace.find((t) => t.kind === "MODEL").input;
   c.check(
     "Follow-up uses the selected result in an independent chat",
     follow.chatId === branch.chatId &&
@@ -181,6 +182,16 @@ async function U1({ p, lab, c, input, ask, ready, expand, shot, controls, store,
       !context.includes(after) &&
       !context.includes("1,240") &&
       !context.includes("1,200"),
+  );
+  c.check(
+    "Branch follow-up queries the current data and renders the new count",
+    fresh.run.status === "COMPLETED" &&
+      fresh.trace.some((t) =>
+        t.name === "execute_readonly_sql" && t.status === "COMPLETED" && t.output?.includes("[[1240]]"),
+      ) &&
+      fresh.run.answer.includes("1,240 conversations") &&
+      (await active(p).locator(".answer").innerText()).includes("1,240 conversations"),
+    fresh.run.answer || fresh.run.error,
   );
   await openSaved(p, question);
   await p.getByText("Back to chat", { exact: true }).click();
@@ -283,11 +294,32 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   c.check("All steps visible once", (await a.locator(".step").count()) === s.trace.length);
   await ready(p);
   const saved = await lab.save(await lab.chat(), "Clarify");
-  const cli = await lab.cli(saved.id, undefined, "1\n");
+  const closed = await lab.cli(saved.id);
   c.check(
-    "CLI shows choices and resolves a number to the selected answer",
+    "CLI input ended with a pending clarification and a resumable request",
+    closed.code === 2 && !closed.text &&
+      closed.snap.run.status === "WAITING_FOR_USER" &&
+      closed.trace.includes("Clarification pending") &&
+      closed.trace.includes("./run-question " + saved.id + " " + closed.key),
+  );
+  let cli;
+  const watcher = await lab.cli(saved.id, closed.key, async (trace) => {
+    await until(() => trace().includes("Enter an option number"));
+    cli = await lab.cli(saved.id, closed.key, "  \n1\n");
+  });
+  c.check(
+    "CLI receives another client's answer while its own stdin stays open",
+    watcher.code === 0 && watcher.id === closed.id && !!watcher.text && watcher.text === cli.text,
+  );
+  c.check(
+    "Same CLI UUID resumes once, rejects blank input and accepts an option number",
     cli.code === 0 &&
+      cli.id === closed.id &&
+      cli.snap.run.status === "COMPLETED" &&
+      cli.text === cli.snap.run.answer &&
+      cli.trace.includes("Enter a nonblank answer") &&
       cli.trace.includes("1. Use the human reply") &&
+      cli.snap.trace.filter((t) => t.name === "ask_user").length === 1 &&
       cli.snap.trace.some((t) => t.name === "ask_user" && t.output === supportReply),
   );
   const open = await ask(p, "Open question");
@@ -805,15 +837,21 @@ async function U5(ctx) {
   await verifyKeySettings(ctx);
 }
 
-async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
+async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp, openSaved }) {
   let mode = "fail",
     firstKey,
+    droppedKey,
     retryKey;
   await p.route("**/api/runs", async (r) => {
     if (r.request().method() !== "POST") return r.continue();
     if (mode === "fail") {
       mode = "normal";
       return r.fulfill({ status: 500, body: "Injected API failure" });
+    }
+    if (mode === "drop") {
+      droppedKey = r.request().postDataJSON().requestId;
+      mode = "normal";
+      return r.abort("failed");
     }
     if (mode === "lose") {
       firstKey = r.request().postDataJSON().requestId;
@@ -866,7 +904,7 @@ async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
   const original = (await lab.api("runs"))[0];
   await lab.done(original.id);
   const recovered = await ask(p, "Recover acknowledgement");
-  await p.locator(".answer").filter({ hasText: "Recover acknowledgement" }).waitFor();
+  await active(p).locator(".answer").filter({ hasText: "1,200 conversations" }).waitFor();
   await ready(p);
   c.check(
     "Retry reuses original UUID, one execution",
@@ -918,6 +956,37 @@ async function U6({ p, c, lab, ask, ready, enter, apiPost, shot, expectHttp }) {
     );
   }
   await replayDataErrors(c, lab);
+
+  const saved = await lab.save(ok.chatId, question);
+  await p.reload();
+  await openSaved(p, question);
+  const again = p.getByRole("button", { name: "Run again", exact: true });
+  const results = p.locator(".saved-run .answer");
+  mode = "drop"; // No server admission. A retry must keep this UUID.
+  await again.click();
+  await notice(p).waitFor();
+  mode = "lose"; // The server accepts the retry, but the response is lost.
+  await again.click();
+  await results.filter({ hasText: "1,200" }).waitFor();
+  await notice(p).waitFor({ state: "hidden" });
+  const history = async () => (await lab.api("runs")).filter((r) => r.savedQuestionId === saved.id);
+  const prior = await history();
+  c.check(
+    "Saved retry retains its UUID until history confirms acceptance",
+    !!droppedKey && droppedKey === firstKey && prior.length === 1 &&
+      prior[0].requestId === firstKey && prior[0].status === "COMPLETED",
+  );
+  fixtures(lab.tmp, "mutate", lab.base, "misses");
+  const [response] = await Promise.all([apiPost(p, "runs"), again.click()]);
+  const next = await response.json();
+  await lab.done(next.id);
+  c.check(
+    "One deliberate rerun after recovery gets a new UUID and the changed data",
+    response.status() === 202 && retryKey !== firstKey && next.requestId === retryKey &&
+      next.id !== prior[0].id && (await history()).length === 2,
+  );
+  await results.filter({ hasText: "1,220" }).waitFor();
+  c.check("Both saved results remain visible", (await results.count()) === 2);
 }
 
 async function U8({ p, c, lab, controls, input, shot, ready }) {

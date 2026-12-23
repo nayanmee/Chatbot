@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { Suite, seed, repeats, focusCases } from "./suite.mjs";
+import { Suite, seed, repeats, focusCases, focusSelection, schema } from "./suite.mjs";
 import {
   Lab,
   fixtures,
@@ -28,7 +28,9 @@ if (
       !/^--resume=[0-9TZ-]+$/.test(x),
   )
 )
-  throw Error("Usage: ./evaluate.sh [--offline | --focused[=D1|D5]] [--resume=RUN_ID] [--report]");
+  throw Error(
+    "Usage: ./evaluate.sh [--offline | --focused[=D1|D5|G1|G2|G3|G4]] [--resume=RUN_ID] [--report]",
+  );
 const offline = args.includes("--offline");
 const resume = args.find((x) => x.startsWith("--resume="))?.split("=")[1];
 const stamp = new Date().toISOString();
@@ -60,8 +62,16 @@ for (const file of exec("git", [
 }
 const ui = createHash("sha256");
 for (const file of [
-  "main.tsx", "StrandArt.tsx", "Settings.tsx", "settings.css",
-  "ExecutionTrace.tsx", "execution-trace.css", "ContextMeter.tsx", "style.css", "index.html", "vite.config.mjs",
+  "main.tsx",
+  "StrandArt.tsx",
+  "Settings.tsx",
+  "settings.css",
+  "ExecutionTrace.tsx",
+  "execution-trace.css",
+  "ContextMeter.tsx",
+  "style.css",
+  "index.html",
+  "vite.config.mjs",
 ])
   ui.update(fs.readFileSync("frontend/" + file));
 const meta = {
@@ -72,8 +82,7 @@ const meta = {
   appHash: digest.digest("hex").slice(0, 12),
   mode: offline ? "offline" : focused ? "focused" : "full",
   focusId,
-  // Same-fixture SQL history and whole-answer scope checks change the scoring baseline.
-  schema: 3,
+  schema,
 };
 const suite = new Suite(dir, meta);
 if (resume) {
@@ -137,7 +146,7 @@ try {
     else if (built)
       await stage("Focused", () =>
         withLab("agent", true, async (lab) => {
-          for (const id of focusId ? [focusId] : Object.keys(focusCases)) {
+          for (const id of focusSelection(focusId)) {
             await suite.run(id, "live 1", (c) => runData(lab, c, id, true));
             if (lab.fault) break;
           }
@@ -165,4 +174,9 @@ try {
   suite.save();
 }
 const metrics = await report();
-if (!metrics.complete || metrics.critical.total !== metrics.critical.passed) process.exitCode = 1;
+if (
+  !metrics.complete ||
+  metrics.critical.total !== metrics.critical.passed ||
+  (meta.mode === "full" && !metrics.ready)
+)
+  process.exitCode = 1;

@@ -72,6 +72,7 @@ async function api(path: string, data?: object) {
 }
 type Run = {
   id: string;
+  requestId: string;
   chatId: string;
   question: string;
   status: string;
@@ -89,6 +90,8 @@ type Snapshot = {
 };
 const active = (r: Run) =>
   ["RUNNING", "WAITING_FOR_USER", "QUEUED"].includes(r.status);
+const unconfirmedRerun =
+  "Could not confirm this run. Use Run again to retry the same request.";
 
 function Result({
   item,
@@ -510,6 +513,20 @@ function App() {
   );
   const running = (id: string) =>
     working.has("rerun:" + id) || busySaved.has(id);
+  // History can acknowledge a saved run even when its POST response was lost.
+  // Another tab or the CLI can run the same saved question with a different key.
+  useEffect(() => {
+    if (!pending.current.size) return;
+    for (const run of all) {
+      if (!run.savedQuestionId) continue;
+      const action = "rerun:" + run.savedQuestionId;
+      if (working.has(action) || pending.current.get(action)?.key !== run.requestId)
+        continue;
+      pending.current.delete(action);
+      if (run.savedQuestionId === savedId && notice === unconfirmedRerun)
+        note("");
+    }
+  }, [all, working, savedId, notice]);
   // Newest chats first, titled with their first prompt or the selected rerun.
   const titles = new Map(runs.map((r) => [r.chatId, r.question]));
   const branches = new Map(bindings.map((b) => [b.chatId, b.branchRunId]));
@@ -681,7 +698,13 @@ function App() {
       const body = q
         ? { savedQuestionId: q.id, coalesce: true }
         : { chatId: id, question: text.trim() };
-      await postOnce(action, "runs", { ...body, source: "WEB" });
+      try {
+        await postOnce(action, "runs", { ...body, source: "WEB" });
+      } catch (e) {
+        if (!q || !(e instanceof TypeError || e instanceof SyntaxError)) throw e;
+        void reload();
+        throw Error(unconfirmedRerun);
+      }
       if (!q)
         setDrafts((old) => {
           if (old[slot] !== text) return old;

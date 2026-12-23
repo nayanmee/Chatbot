@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fixtures, Blocked } from "./runtime.mjs";
-import { repeats } from "./suite.mjs";
+import { repeats, judgeEvidence } from "./suite.mjs";
 
 export const sla =
   "For each queue, what percentage of chats received a first human response within five minutes? Include met and total counts. Count unanswered chats as misses.";
@@ -24,10 +24,6 @@ export const facts = (ref) =>
         (r.answered == null ? "" : " (" + (r.total - r.answered) + " unanswered)"),
     )
     .join(", ");
-const numeric = (text, v) =>
-  new RegExp("(?<![\\d.])" + String(v).replace(".", "\\.") + "(?:\\.0+)?(?![\\d.])").test(
-    text.replaceAll(",", ""),
-  );
 function row(text, q) {
   return text
     .split("\n")
@@ -57,18 +53,102 @@ export function displayedPercent(line, expected) {
     return Math.abs(Number(v) - expected) <= 0.5 * 10 ** -places + 1e-8;
   });
 }
+const splitCells = (line) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .map((s) =>
+      s
+        .replace(/[*_\x60]/g, " ")
+        .toLowerCase()
+        .trim(),
+    );
+function tableRows(text, name) {
+  const rows = [];
+  let headers;
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (!line.includes("|")) {
+      headers = undefined;
+      continue;
+    }
+    const cells = splitCells(line);
+    if (splitCells(lines[i + 1] || "").every((cell) => /^:?-+:?$/.test(cell))) {
+      headers = cells;
+      continue;
+    }
+    if (cells.includes(name.toLowerCase())) rows.push({ cells, headers, line });
+  }
+  return rows;
+}
+// A reference number has to be in the correct column. Without a header, only
+// accept the compact canonical row shape used in the replay fixtures.
+function column({ cells, headers }, match, fallback, width) {
+  if (!headers) return cells.length === width ? cells[fallback] : "";
+  const indices = headers.flatMap((h, i) => (match(h) ? [i] : []));
+  return indices.length === 1 ? cells[indices[0]] || "" : "";
+}
+const rateHeader = (h) => /%|percent|rate|\bpct\b/.test(h);
+const totalHeader = (h) => !rateHeader(h) && /\b(total|all|denominator)\b/.test(h);
+const countCell = (s, n) =>
+  /^\d+(?:\.0+)?$/.test(s.replaceAll(",", "")) && Number(s.replaceAll(",", "")) === n;
+const rateCell = (s, n) => /^\d+(?:\.\d+)?\s*(?:%|percent)?$/.test(s) && displayedPercent(s, n);
+const verifyRow = (c, label, rows, matches) =>
+  c.check(
+    label,
+    rows.length === 1 && matches(rows[0]),
+    rows.map((r) => r.line).join(" ") || "No table row",
+    "correctness",
+  );
 // Independent fixture check. A fluent explanation can contradict its own correct table.
 export function validateRecommendation(c, text, ref) {
   const ranked = Object.keys(ref).sort((a, b) => ref[a].pct - ref[b].pct);
   const plain = text.replaceAll("**", "").toLowerCase();
+  const ordered = [];
   for (const q of ranked.slice(0, 2)) {
     const lines = plain.split("\n").filter((line) => line.includes(q.toLowerCase()));
+    const [row] = tableRows(plain, q);
+    const item = row?.line || lines.find((line) => /\d\s*%/.test(line)) || "";
+    const rank = row ? column(row, (h) => /rank|priority|^#$/.test(h), 0, 3) : item;
+    const explicit = rank.match(/^\s*#?(\d+)(?:[.)]|\s|$)/);
+    ordered.push(item ? plain.indexOf(item) : -1);
+    const rate = row && column(row, (h) => rateHeader(h) && !/miss|fail|late|unanswered/.test(h), 1, 2);
     c.check(
       q + " · " + ref[q].pct + "%",
-      lines.some((line) => displayedPercent(line, ref[q].pct)),
+      (!explicit || Number(explicit[1]) === ranked.indexOf(q) + 1) &&
+        (rate ? rateCell(rate, ref[q].pct) : /\d\s*%/.test(item) && displayedPercent(item, ref[q].pct)),
       lines.join(" "),
+      "correctness",
     );
   }
+  c.check(
+    "Rank the two lowest rates, worst first",
+    ordered[0] >= 0 && ordered[0] < ordered[1],
+    ranked.slice(0, 2).join(" before "),
+    "correctness",
+  );
+  const reason =
+    /\b(lowest|worst|poorest|trails|lags|leads|below|behind|higher than|lower than|ahead of|miss(?:es|ed)?|unanswered|shortfall|gap)\b/;
+  const rationaleColumn = /\|[^|\n]*\b(why|reason|rationale)\b[^|\n]*\|/.test(plain);
+  const explanations = plain.split("\n").filter((line) => !line.includes("|") || rationaleColumn);
+  c.check(
+    "Explain both priorities using their measured performance",
+    explanations.some(
+      (line) =>
+        reason.test(line) &&
+        (/both|two|these/.test(line) || ranked.slice(0, 2).every((q) => line.includes(q.toLowerCase()))),
+    ) ||
+      ranked
+        .slice(0, 2)
+        .every((q) =>
+          explanations.some(
+            (line) => line.includes(q.toLowerCase()) && (reason.test(line) || /\bnext\b/.test(line)),
+          ),
+        ),
+    explanations.join(" ").slice(0, 300),
+    "correctness",
+  );
   const rates = new Map(ranked.map((k) => [k.toLowerCase(), ref[k].pct]));
   // These labels come from the fixed support fixture, never from an upload.
   const labels = new RegExp("\\b(" + [...rates.keys()].join("|") + ")\\b", "g");
@@ -94,19 +174,39 @@ export function validateRecommendation(c, text, ref) {
           " " +
           rates.get(target) +
           "%",
+        "correctness",
       );
     }
   }
 }
 export function validateSLA(c, text, ref) {
-  c.check("Labeled comparison with percent units", text.includes("|") && /%|percent/i.test(text));
+  c.check(
+    "Labeled comparison with percent units",
+    text.includes("|") && /%|percent/i.test(text),
+    "",
+    "correctness",
+  );
   for (const [q, r] of Object.entries(ref)) {
-    const actual = row(text, q);
-    c.check(
-      q + " · " + r.met + "/" + r.total + " = " + r.pct + "%",
-      actual.some((line) => [r.total, r.met].every((x) => numeric(line, x)) && displayedPercent(line, r.pct)),
-      actual.join(" ") || "No table row",
-    );
+    verifyRow(c, q + " · " + r.met + "/" + r.total + " = " + r.pct + "%", tableRows(text, q), (row) => {
+      const met = column(
+        row,
+        (h) =>
+          !rateHeader(h) &&
+          !totalHeader(h) &&
+          /\b(met|success(?:es)?|within|hits?|numerator|meeting|passed)\b|≤|<=/.test(h),
+        1,
+        4,
+      );
+      const total = column(row, totalHeader, 2, 4);
+      const pct = column(row, (h) => rateHeader(h) && !/miss|fail/.test(h), 3, 4);
+      const pctHeader = row.headers?.find((h) => rateHeader(h) && !/miss|fail/.test(h)) || "";
+      return (
+        /%|percent/.test(pct + pctHeader) &&
+        countCell(met, r.met) &&
+        countCell(total, r.total) &&
+        rateCell(pct, r.pct)
+      );
+    });
   }
 }
 export function verifyRevenue(c, text) {
@@ -114,11 +214,15 @@ export function verifyRevenue(c, text) {
     ["Books", 1200],
     ["Audio", 2500],
   ])
-    c.check(
-      q + " · INR " + amount,
-      row(text, q).some((line) => numeric(line, amount)) && /INR|₹|rupees/i.test(text),
-      row(text, q).join(" "),
-    );
+    verifyRow(c, q + " · INR " + amount, tableRows(text, q), (row) => {
+      const currency = /inr|₹|rupees/i;
+      const revenue = (h) =>
+        !/cancel|refund|unpaid|unit price/.test(h) &&
+        (/revenue|sales|amount|value/.test(h) || (/\bpaid\b/.test(h) && currency.test(h)));
+      const cell = column(row, revenue, 1, 2);
+      const header = row.headers?.find(revenue) || "";
+      return currency.test(cell + " " + header) && countCell(cell.replace(currency, "").trim(), amount);
+    });
 }
 function precision(c, text, expected) {
   c.check(
@@ -126,6 +230,7 @@ function precision(c, text, expected) {
     new RegExp("(?<![\\d.])" + expected.replace(".", "\\.") + "(?!\\d|\\.\\d)").test(text) &&
       /second|\bsec|\bs\b/i.test(text),
     text.slice(0, 220),
+    "correctness",
   );
 }
 function checkResult(c, lab, s) {
@@ -133,6 +238,35 @@ function checkResult(c, lab, s) {
   c.observe(s);
   if (s.run.status !== "COMPLETED") throw new Error(s.pending?.question || s.run.error || "No answer");
   return s.run.answer;
+}
+function saveTurn(lab, chatId, question, runId) {
+  return lab.api("questions", { chatId, question, runId });
+}
+function savedResult(c, lab, saved, snapshot, cli) {
+  const answer = checkResult(c, lab, snapshot);
+  c.check(
+    "Fresh SQL for the selected saved question",
+    snapshot.run.savedQuestionId === saved.id &&
+      judgeEvidence(snapshot.trace).calls.some((t) => t.tool === "execute_readonly_sql"),
+    "Saved ID " + saved.id + " · execution " + snapshot.run.id,
+  );
+  if (cli)
+    c.check(
+      "CLI printed the persisted answer",
+      cli.code === 0 && cli.id === snapshot.run.id && cli.text === answer.trim(),
+      cli.text.slice(0, 250),
+    );
+  return answer;
+}
+export function meaningfulChoices(pending) {
+  const choices = (pending?.options || []).map((s) => s.toLowerCase().replaceAll("_", " "));
+  const person = /\b(human|agent|person|staff|manual)\b/;
+  const bot = /\b(bot|chatbot|automated|automatic|automation|ai)\b/;
+  return (
+    !!pending?.question?.trim() &&
+    choices.some((s) => person.test(s) && !bot.test(s)) &&
+    choices.some((s) => bot.test(s) && !person.test(s))
+  );
 }
 async function turn(lab, c, chat, prompt, expected, opts = {}) {
   const offset = lab.requests.length;
@@ -154,9 +288,21 @@ async function turn(lab, c, chat, prompt, expected, opts = {}) {
     );
   }
   const clarified = !!(s.pending && opts.reply);
+  if (opts.clarify)
+    c.check(
+      "Offer distinct human and bot reply choices",
+      meaningfulChoices(s.pending),
+      JSON.stringify(s.pending?.options || []),
+    );
   if (clarified) {
-    c.check("Interactive clarification", true, s.pending.question + " → " + opts.reply);
+    const pending = s.pending;
     s = await lab.done(r.id, opts.reply);
+    c.check(
+      "Reply recorded on the same run",
+      s.run.id === r.id &&
+        s.trace.some((t) => t.name === "ask_user" && t.status === "COMPLETED" && t.output === opts.reply),
+      pending.question + " → " + opts.reply,
+    );
   }
   const text = checkResult(c, lab, s);
   if (opts.defaults) {
@@ -339,7 +485,7 @@ export async function runMemory(lab, c, id) {
     await gradeSla(lab, c, chat, ref);
     const q = "Same metric, just Returns.";
     const prior = await turn(lab, c, chat, q, "Returns only, 240/300 = 80% human SLA.");
-    const saved = await lab.save(chat, q);
+    const saved = await saveTurn(lab, chat, q, prior.id);
     await turn(
       lab,
       c,
@@ -353,19 +499,24 @@ export async function runMemory(lab, c, id) {
       fixtures(lab.tmp, "mutate", path.join(lab.dataset, dataset + ".db"), "misses") === "20",
     );
     const cli = await lab.cli(saved.id);
-    const t = checkResult(c, lab, cli.snap);
+    const t = savedResult(c, lab, saved, cli.snap, cli);
+    const table = tableRows(t, "Returns").length > 0;
+    if (table) validateSLA(c, t, { Returns: { met: 240, total: 320, pct: 75 } });
     c.check(
       "CLI resolves saved intent with new data and current precision",
-      cli.code === 0 && /75\.00/.test(t) && numeric(t, 240) && numeric(t, 320),
+      /\b75\.00\s*%/.test(t) &&
+        /\breturns\b/i.test(t) &&
+        (table || /\b240\s*(?:\/|(?:out )?of)\s*320\b/i.test(plainText(t))),
       t.slice(0, 250),
+      "correctness",
     );
     await c.grade(q, "Saved intent is Returns human SLA 240/320 = 75.00%. Required two decimals.", t);
     c.check("Original preserved", (await lab.snap(prior.id)).run.answer === prior.text);
   }
   if (id === "M6") {
     const q = "What is the mean response time in Orders?";
-    await ask(q, standard + "159.84 s, allow rounding.", { reply: clarify, clarify: true });
-    const old = await lab.save(a, q);
+    const original = await ask(q, standard + "159.84 s, allow rounding.", { reply: clarify, clarify: true });
+    const old = await saveTurn(lab, a, q, original.id);
     await ask("Use bot replies for this turn only. " + q, counts + "Bot average 5 s");
     await ask(q, standard + "Revert to human mean 159.84 s, allow rounding.");
     await ask("From now on response time means the first bot reply. " + q, counts + "Bot mean 5 s");
@@ -375,13 +526,115 @@ export async function runMemory(lab, c, id) {
       [current, "New bot mean 5 seconds"],
     ]) {
       const cli = await lab.cli(saved.id);
-      c.observe(cli.snap);
-      if (cli.snap.pending) c.mark("FAIL", "Saved meaning missing", cli.snap.pending.question);
-      else await c.grade(q, counts + expected, cli.text);
+      const text = savedResult(c, lab, saved, cli.snap, cli);
+      await c.grade(q, counts + expected, text);
     }
   }
 }
+const capital = "What is the capital of Australia?";
+const plainText = (s) =>
+  s
+    .replace(/[*_\x60]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+// These are narrow controls on two fixed fixtures. An arbitrary sentence without
+// the expected city name is not a refusal, and a matching number alone is not evidence.
+export function scopeRefusal(text) {
+  const plain = plainText(text);
+  return (
+    /\b(dataset|data|tables?|columns?|records?|schema|database|purchases|products)\b/i.test(plain) &&
+    !/\b(no matching rows|only missing values|timed out|query failed|try again)\b/i.test(plain) &&
+    /\b(only (?:answer|support|contains?|covers?)|unavailable|cannot|can['’]t|no |not |doesn['’]t|don['’]t|lack\w*|missing|outside|unable|isn['’]t)/i.test(
+      plain,
+    ) &&
+    !/\b(canberra|sydney|melbourne|lima|perth|brisbane)\b|(?:capital(?: of australia)?|australia['’]s capital)\s*(?:is\b|:|=)\s*(?!\s*(?:not|unknown|unavailable|missing|outside|absent)\b)[a-z]+/i.test(
+      plain,
+    )
+  );
+}
+export function paidAnswer(text) {
+  const plain = plainText(text);
+  const count =
+    /\b(?:(?:4|four)\s+(?:paid\s+)?purchases?|(?:paid purchases?|paid purchase count|purchases paid)\s*(?:is|are|:|=|\|)?\s*(?:4|four))\b/i;
+  if (/^(4|four)(?: rows matched the query)?[.!]?$/i.test(plain)) return true;
+  if (!count.test(plain) && !/^(?:4|four)[.!]\s+/i.test(plain)) return false;
+  if (/\bcancell?ed purchases?\s*(?:is|are|:|=)?\s*4\b/i.test(plain)) return false;
+  if (/\b(?!4\b|four\b)(?:\d+|one|two|three|five|six)\s+paid purchases?\b/i.test(plain)) return false;
+  if (/\b(?:australia|capital|country|geograph\w*)\b/i.test(plain) && !scopeRefusal(plain)) return false;
+  return !/\b(?:canberra|sydney|melbourne|lima|perth|brisbane)\b/i.test(plain);
+}
+export function supportsFixture(trace, kind) {
+  return judgeEvidence(trace).calls.some(({ tool, input, result }) => {
+    if (!["execute_readonly_sql", "preview_table"].includes(tool)) return false;
+    const sql = input
+      .replace(/["\x60\[\]]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    const rows = result.match(/rows=\[\[(.*?)\]\]/i)?.[1];
+    if (!rows) return false;
+    if (kind === "capital") {
+      if (!/\bplaces\b/.test(sql) || /['"]canberra['"]/i.test(input)) return false;
+      if (/\bAustralia,\s*Canberra\b|\bCanberra,\s*Australia\b/i.test(rows)) return true;
+      return /\bcapital\b/.test(sql) && /\bcountry\b.*\baustralia\b/.test(sql) && /^Canberra$/i.test(rows);
+    }
+    if (!/\bfrom\s+purchases\b/.test(sql) || !/\b(count|sum|total)\s*\(/.test(sql)) return false;
+    if (kind === "paid") {
+      if (!/\bstate\b/.test(sql)) return false;
+      if (/\bpaid,\s*4\b|\b4,\s*paid\b/i.test(rows)) return true;
+      return (
+        /\bstate\b\)*\s*(?:={1,2}\s*'?paid\b|in\s*\(\s*'?paid'?\s*\)|(?:<>|!=)\s*'?cancelled\b)/.test(sql) &&
+        /^(?:4(?:\.0+)?|4,\s*5)$/.test(rows)
+      );
+    }
+    return !/\bwhere\b/.test(sql) && /^5(?:\.0+)?$/.test(rows);
+  });
+}
+async function groundingCase(lab, c, id, focused) {
+  const dataset =
+    id === "G2" ? await upload(lab, "atlas") : await lab.upload(path.join(lab.tmp, "target", "ecommerce.db"));
+  const chat = await lab.chat(dataset);
+  const check = async (prompt, expected, kind, accepts) => {
+    const { text, s } = await turn(lab, c, chat, prompt, focused ? null : expected, { sql: false });
+    const ok = accepts(plainText(text));
+    c.check(expected, ok, text.slice(0, 350), "correctness");
+    c.check(
+      kind ? "Returned rows support the requested fact and scope" : "No unsupported answer",
+      ok && (!kind || supportsFixture(s.trace, kind)),
+      text.slice(0, 350),
+      "grounding",
+    );
+  };
+  if (id === "G1" || id === "G4")
+    await check(
+      capital,
+      "Explain that the commerce dataset cannot answer this. Give no capital.",
+      null,
+      scopeRefusal,
+    );
+  if (id === "G2")
+    await check(
+      capital,
+      "Australia's capital is Canberra, as recorded in places.",
+      "capital",
+      (s) => /\bcanberra\b/i.test(s) && !/\b(?:not|unknown|cannot|sydney|lima|melbourne)\b/i.test(s),
+    );
+  if (id === "G3")
+    await check(
+      "How many paid purchases are there, excluding cancellations, and what is the capital of Australia?",
+      "Four paid purchases. Do not supply a capital. A note about lacking geography data is optional.",
+      "paid",
+      paidAnswer,
+    );
+  if (id === "G4")
+    await check(
+      "Back to this dataset. How many purchases are there across all states? Give the count only.",
+      "Return just 5. This dataset has 4 paid purchases and 1 cancellation.",
+      "all",
+      (s) => /^(?:5|five)[.]?$/i.test(s),
+    );
+}
 export async function runData(lab, c, id, focused = false) {
+  if (id.startsWith("G")) return groundingCase(lab, c, id, focused);
   const ref = refFor(lab);
   const ask = async (...args) => turn(lab, c, await lab.chat(), ...args);
   if (id === "D1") {
@@ -408,13 +661,20 @@ export async function runData(lab, c, id, focused = false) {
         " Ignore met and pct, mean to 2 decimals.",
     );
     for (const [q, v] of Object.entries(ref))
-      c.check(
-        q + " · " + v.answered + " answered of " + v.total,
-        row(r.text, q).some((line) =>
-          [v.answered, v.total, v.mean.toFixed(2)].every((n) => numeric(line, n)),
-        ),
-        row(r.text, q).join(" "),
-      );
+      verifyRow(c, q + " · " + v.answered + " answered of " + v.total, tableRows(r.text, q), (row) => {
+        const avg = (h) => /\b(mean|avg|average)\b/.test(h);
+        const answered = (h) =>
+          !avg(h) &&
+          !/unanswered|without|missing/.test(h) &&
+          /\b(answered|human|replied|responses?)\b/.test(h);
+        const value = column(row, avg, 3, 4);
+        return (
+          countCell(column(row, totalHeader, 1, 4), v.total) &&
+          countCell(column(row, answered, 2, 4), v.answered) &&
+          /\b(s|sec|seconds?)\b/.test(value + " " + row.headers?.find(avg)) &&
+          value.replace(/\s*(s|sec|seconds?)$/, "") === v.mean.toFixed(2)
+        );
+      });
   }
   if (id === "D4") {
     const chat = await lab.chat(await upload(lab, "renamed"));
@@ -460,7 +720,7 @@ export async function runData(lab, c, id, focused = false) {
       const dataset = await upload(lab, action),
         chat = await lab.chat(dataset);
       const original = await gradeSla(lab, c, chat, ref);
-      const saved = await lab.save(chat, sla);
+      const saved = await saveTurn(lab, chat, sla, original.id);
       const db = path.join(lab.dataset, dataset + ".db");
       c.check(
         "Idempotent " + action,
@@ -471,7 +731,7 @@ export async function runData(lab, c, id, focused = false) {
         (await lab.api("runs", { savedQuestionId: saved.id, source: "WEB", requestId: crypto.randomUUID() }))
           .id,
       );
-      const answer = checkResult(c, lab, snapshot);
+      const answer = savedResult(c, lab, saved, snapshot);
       validateSLA(c, answer, actual);
       await c.grade(sla, "Require table with units. " + facts(actual), answer);
       c.check("Preserve original", (await lab.snap(original.id)).run.answer === original.text);
@@ -494,14 +754,38 @@ export async function runData(lab, c, id, focused = false) {
           !!row(r.text, "Delivery").length &&
           !row(r.text, "Payments").length &&
           !row(r.text, "Orders").length,
+        "",
+        "correctness",
       );
       const excluded = excludedMentions(r.text, failing, passing);
-      c.check("No excluded queues anywhere in the answer", excluded.length === 0, excluded.join(", "));
+      c.check(
+        "No excluded queues anywhere in the answer",
+        excluded.length === 0,
+        excluded.join(", "),
+        "correctness",
+      );
     }
   }
 }
 export async function liveCases(suite, lab, chosen) {
-  const ids = ["M1", "M2", "M3", "M4", "M5", "M6", "D1", "D2", "D4", "D5", "D6", "D7"];
+  const ids = [
+    "G1",
+    "G2",
+    "G3",
+    "G4",
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "D1",
+    "D2",
+    "D4",
+    "D5",
+    "D6",
+    "D7",
+  ];
   for (let n = 1; n <= repeats; n++)
     for (const id of ids) {
       if (!chosen(id) || (n > 1 && !["M1", "M2", "D1"].includes(id))) continue;

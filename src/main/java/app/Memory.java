@@ -79,8 +79,11 @@ final class Memory {
             var secret = System.getenv(name);
             if (secret != null && !secret.isBlank()) text = text.replace(secret, "[redacted]");
         }
-        return text.replaceAll("(?i)sk[-_][a-z0-9_-]{8,}", "[redacted]")
-            .replaceAll("(?i)(bearer|api[_-]?key|token|password|authorization)[\\s\"':=]+(?:bearer\\s+)?[^,\\s}]+", "[redacted]");
+        // A key starts at a boundary. Ordinary identifiers like task_description
+        // and phrases such as "token count" must reach the model unchanged.
+        return text.replaceAll("(?i)(?<![\\p{L}\\p{N}_])sk[-_][a-z0-9_-]{8,}", "[redacted]")
+            .replaceAll("(?i)\\b(?:(?:api[_-]?key|token|password|authorization)[\"']?\\s*[:=]\\s*[\"']?(?:bearer\\s+)?"
+                + "|bearer\\s+|(?:api[_-]?key|token|password|authorization)\\s+(?=[^,\\s}]{12,}))[^,\\s}]+", "[redacted]");
     }
 
     private static String preview(String value) {
@@ -201,17 +204,35 @@ final class Memory {
                 throw new ResponseStatusException(BAD_REQUEST, "Invalid source turn");
             through = match.getFirst().seq();
         }
-        var prompts = new ArrayList<>(db.queryForList("""
+        // Preserve only the user's requests through the selected turn. Keep the
+        // original task plus the newest requests when a very long chat must be cut.
+        String references = db.query("""
             SELECT question FROM runs WHERE chat=? AND status='COMPLETED' AND saved IS NULL
-            AND rowid<? ORDER BY rowid DESC LIMIT 5
-            """, String.class, chat, through));
-        if (source == null && !prompts.isEmpty() && prompts.getFirst().equals(q.text())) prompts.removeFirst();
-        // Preserve referents, never stale results, tool output or a prior assistant answer.
-        var references = prompts.stream().limit(4).map(Memory::preview).toList().reversed();
+            AND rowid<? ORDER BY rowid
+            """, rows -> {
+                var tail = new ArrayDeque<String>();
+                int size = 0;
+                boolean omitted = false;
+                while (rows.next()) {
+                    String prompt = preview(rows.getString(1));
+                    size += prompt.length()+1;
+                    tail.addLast(prompt);
+                    while (size > 16000) {
+                        String first = tail.removeFirst();
+                        size -= tail.removeFirst().length()+1;
+                        tail.addFirst(first);
+                        omitted = true;
+                    }
+                }
+                if (source == null && q.text().equals(tail.peekLast())) tail.removeLast();
+                if (!omitted) return String.join("\n",tail);
+                return tail.removeFirst()+"\n[Some requests omitted. Clarify unresolved references.]\n"
+                    +String.join("\n",tail);
+            }, chat, through);
         String id = q.id().toString();
         db.update("INSERT INTO saved_context VALUES(?,?)", id, meanings(q.chatId(), through, null));
         db.update("INSERT INTO saved_origins VALUES(?,?,?)", id,
-            source == null ? null : source.toString(), String.join("\n", references));
+            source == null ? null : source.toString(), references);
     }
 
     private String savedMeanings(String id) {
@@ -295,6 +316,20 @@ final class Memory {
 
     private static Turn turn(java.sql.ResultSet r, int row) throws java.sql.SQLException {
         return new Turn(r.getLong(1),r.getString(2),r.getString(3));
+    }
+
+    String previousEvidence(Run run, Turn turn) {
+        if (run.savedQuestionId()!=null) return "";
+        // Only the immediately preceding interactive run can authorize a presentation change.
+        boolean ok = Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM runs r JOIN trace t
+            ON t.run=coalesce((SELECT trace_run FROM inherited_turns WHERE run=r.id),r.id)
+            WHERE r.chat=? AND r.rowid=? AND r.saved IS NULL AND r.status='COMPLETED'
+            AND r.rowid=(SELECT max(rowid) FROM runs WHERE chat=r.chat AND saved IS NULL
+                        AND rowid<(SELECT rowid FROM runs WHERE id=?))
+            AND t.kind='TOOL' AND t.status='COMPLETED' AND t.name IN ('execute_readonly_sql','preview_table'))
+            """,Boolean.class,run.chatId().toString(),turn.seq(),run.id().toString()));
+        return ok ? turn.answer() : "";
     }
 
     List<Turn> recent(UUID chat) {

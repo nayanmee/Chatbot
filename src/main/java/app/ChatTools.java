@@ -7,11 +7,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class ChatTools {
     private final Memory memory;
     private final RunStore.Run run;
     private static final Set<String> FORMATTING = Set.of("format", "precision", "units", "language");
+    private static final Pattern TEMPORARY = Pattern.compile(
+        "(?iu)\\b(?:(?:for |just |only )?this (?:once|time|turn|answer|response|request|query|reply|message)"
+        + "|one[- ](?:off|time)|just for now|(?:do not|don['’]t) (?:save|remember|store|change))\\b");
     private static final int MAX_HINT_CHARS = 4096;
     private record Hint(String text, List<String> columns) {}
     private final LinkedHashMap<String,Hint> schemas = new LinkedHashMap<>();
@@ -41,7 +45,8 @@ public final class ChatTools {
             }
             if (fields.isEmpty()) continue;
             String hint = Memory.clean(key + ": " + String.join(", ",fields)).replaceAll("\\p{Cntrl}"," ");
-            if (Boolean.TRUE.equals(t.get("truncated"))) {
+            if (Boolean.TRUE.equals(t.get("truncated")) ||
+                    t.get("total") instanceof Number n && n.intValue() > rows.size()) {
                 hint += ", …";
                 names.clear();
             }
@@ -105,13 +110,16 @@ public final class ChatTools {
         // Never create arbitrary preference keys. Accept common qualified labels.
         if (name.endsWith(" definition")) name = "definition";
         if (name.equals("presentation") || name.endsWith(" presentation")) name = "format";
+        if (!name.equals("definition") && !FORMATTING.contains(name))
+            return Map.of("status","error","message","Retry with key precision, format, units, language or definition.");
+        if (TEMPORARY.matcher(run.question()).find() || TEMPORARY.matcher(value).find())
+            return Map.of("status","temporary","message","Apply this instruction only to the current answer.");
         if (name.equals("definition")) memory.define(run.id(), value.strip());
-        else if (FORMATTING.contains(name)) {
+        else {
             if (value.strip().equals(memory.preferences(run.chatId()).get(name)))
                 return Map.of("status","unchanged","key",name);
             memory.remember(run.chatId(), name, value.strip());
         }
-        else return Map.of("status","error","message","Retry with key precision, format, units, language or definition.");
         return Map.of("status","saved","key",name);
     }
 }
