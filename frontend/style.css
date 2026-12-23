@@ -222,6 +222,10 @@ h1 {
 .composer:focus-within {
   border-color: #227657;
 }
+/* Let the inline reply stay visible above the disabled message composer. */
+.thread:has(.reply) + .composer {
+  position: static;
+}
 .composer div,
 .ideas button {
   justify-content: space-between;
@@ -267,8 +271,22 @@ article {
   padding-bottom: 24px;
   overflow-wrap: anywhere;
 }
-.answer {
+.answer,
+.clarification {
   overflow: auto;
+}
+.clarification :is(p, li) {
+  white-space: pre-line;
+}
+.clarification :is(ol, ul) {
+  padding-inline-start: 1.65em;
+  margin-block: 0.75em;
+}
+.clarification li + li {
+  margin-top: 0.35em;
+}
+.clarification > :last-child {
+  margin-bottom: 0;
 }
 table {
   border-collapse: collapse;

@@ -8,7 +8,16 @@ import { recommendation, runData, sla } from "./live.mjs";
 
 export const marker = "sk_synthetic_local_12345";
 export const question = "Count support conversations";
-export const clarification = "Which response should I use?";
+export const clarification = `Which response should I use?
+These measures can give different results:
+1. First human reply
+2. First bot reply
+3. First reply of either type
+4. Average human response time
+5. Slowest human response time
+6. Share answered within five minutes
+
+Which definition do you want?`;
 export const wide = "A".repeat(190);
 const tool = (name, args) => ({
   content: null,

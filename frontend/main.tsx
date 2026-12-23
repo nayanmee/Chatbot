@@ -96,6 +96,7 @@ function Result({
     [err, error] = useState(""),
     [reply, type] = useState("");
   const r = snap?.run ?? item;
+  const message = r.answer || (!r.error && snap?.pending?.question);
   useEffect(() => {
     let alive = true;
     if (!active(item)) {
@@ -146,18 +147,18 @@ function Result({
         {new Date(r.createdAt).toLocaleString()} ·{" "}
         {r.status.toLowerCase().replaceAll("_", " ")}
       </small>
-      {r.answer ? (
-        <div className="answer">
+      {message ? (
+        <div className={r.answer ? "answer" : "clarification"}>
           <Markdown
             remarkPlugins={[gfm]}
             skipHtml
             components={{ img: () => null }}
           >
-            {r.answer}
+            {message}
           </Markdown>
         </div>
       ) : (
-        r.error || snap?.pending?.question || "Thinking…"
+        r.error || "Thinking…"
       )}
       {snap?.pending && (
         <form className="reply" onSubmit={respond}>

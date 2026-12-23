@@ -105,12 +105,22 @@ async function U2({ p, c, lab, controls, ask, expand, shot, ready, input }) {
   const r = await ask(p, "Clarify");
   const pending = await lab.done(r.id);
   await p.getByLabel("Clarification").waitFor();
+  const prompt = active(p).locator(".clarification");
+  const options = clarification.split("\n").slice(2, 8).map((line) => line.slice(3));
+  const structured = async () =>
+    JSON.stringify(await prompt.locator("ol > li").allTextContents()) === JSON.stringify(options) &&
+    (await prompt.locator("p").last().innerText()) === "Which definition do you want?" &&
+    (await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth)) &&
+    (await p.locator(".reply").evaluate((el) =>
+      el.getBoundingClientRect().bottom <= document.querySelector(".composer").getBoundingClientRect().top,
+    ));
+  c.check("Six ordered choices and a separate follow-up question", await structured());
   await p.reload();
   await p.getByLabel("Clarification").waitFor();
   c.check(
     "Pending question restored",
     pending.pending?.question === clarification &&
-      (await active(p).innerText()).includes(clarification) &&
+      (await structured()) &&
       (await input(p).isDisabled()),
   );
   await shot(p, "clarify");
