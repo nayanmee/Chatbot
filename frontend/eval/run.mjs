@@ -59,7 +59,7 @@ for (const file of exec("git", [
   if (fs.existsSync(file)) digest.update(file).update(fs.readFileSync(file));
 }
 const ui = createHash("sha256");
-for (const file of ["main.tsx", "style.css", "index.html", "vite.config.mjs"])
+for (const file of ["main.tsx", "StrandArt.tsx", "style.css", "index.html", "vite.config.mjs"])
   ui.update(fs.readFileSync("frontend/" + file));
 const meta = {
   uiHash: ui.digest("hex").slice(0, 12),
@@ -115,7 +115,7 @@ async function stage(name, fn) {
     console.error(errors.at(-1));
   }
 }
-console.log("Fieldnote ·", id, meta.mode, meta.appHash);
+console.log("Strand ·", id, meta.mode, meta.appHash);
 suite.save();
 try {
   let built = false;

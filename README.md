@@ -1,4 +1,4 @@
-# Fieldnote · data chat
+# Strand · data chat
 
 Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
 
@@ -10,7 +10,9 @@ Prerequisites · a running Docker engine, Docker Compose v2.20+ and `SARVAM_API_
 docker compose up --build --wait
 ```
 
-Open [Fieldnote](http://127.0.0.1:8080). The first build downloads dependencies. The UI opens with 1,200 synthetic support conversations. Startup uses no model credits.
+Open [Strand](http://127.0.0.1:8080). The first build downloads dependencies. The UI opens with 1,200 synthetic support conversations. Startup uses no model credits.
+
+Use the dataset tabs or the dropdown to return to each dataset’s last chat and unsent draft in the current tab. Press **⌘ K** or **Ctrl K** for a new chat. The upload animation respects reduced motion.
 
 - **Port** · Set `FIELDNOTE_PORT` before startup to change the loopback port. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
 - **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.

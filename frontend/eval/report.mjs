@@ -329,8 +329,8 @@ export function report(dir) {
     .join("");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
- <title>Fieldnote · Evaluation ${esc(d.id)}</title><style>${css}</style></head>
- <body><main><header><div class="brand"><b>✳</b>Fieldnote &nbsp; / &nbsp; Evaluation</div><small>${esc(d.started.slice(0, 16).replace("T", " "))} UTC · ${esc(d.mode)} · ${esc(d.revision)}</small></header>
+ <title>Strand · Evaluation ${esc(d.id)}</title><style>${css}</style></head>
+ <body><main><header><div class="brand">Strand &nbsp; / &nbsp; Evaluation</div><small>${esc(d.started.slice(0, 16).replace("T", " "))} UTC · ${esc(d.mode)} · ${esc(d.revision)}</small></header>
  <div class="title"><div><h1>${title}</h1><p class="muted">${esc(compare)}</p></div>
  ${m.ready ? tag("PASS") : '<span class="tag ' + (m.complete && d.mode !== "full" ? "REVIEW" : "FAIL") + '">' + badge + "</span>"}</div>
  <div class="grid">${card(focused ? "Prompts passed" : "Scenarios passed", pct(o), count(o) + " across all checks")}${card(focused ? "Selected prompts" : "Required scenarios", count(k), k.total - k.passed + " need attention")}${card("Attempts passed", pct(a), count(a) + " attempts")}${lastCard}</div>

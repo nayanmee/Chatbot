@@ -13,7 +13,9 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
-  History,
+  ChartNoAxesColumn,
+  Clock,
+  Target,
   ChevronDown,
   Table2,
   Upload,
@@ -24,6 +26,7 @@ import {
   PanelLeft,
   Copy,
 } from "lucide-react";
+import { StrandArt, StrandMark } from "./StrandArt";
 import "./style.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -99,6 +102,11 @@ function Result({
   const r = snap?.run ?? item;
   const message = r.answer || (!r.error && snap?.pending?.question);
   const choices = snap?.pending?.options ?? [];
+  const replyForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    // The choices arrive after the initial scroll to the new turn.
+    replyForm.current?.scrollIntoView({ block: "nearest" });
+  }, [snap?.pending?.callId]);
   useEffect(() => {
     let alive = true;
     if (!active(item)) {
@@ -143,12 +151,15 @@ function Result({
   return (
     <article>
       <div className="bubble">{r.question}</div>
-      <small>
-        {r.source === "CLI" ? "CLI" : "Web"}
-        {r.savedQuestionId ? " · Saved run" : ""} ·{" "}
-        {new Date(r.createdAt).toLocaleString()} ·{" "}
-        {r.status.toLowerCase().replaceAll("_", " ")}
-      </small>
+      <div className="byline">
+        <StrandMark /> Strand
+        <small>
+          {r.source === "CLI" ? "CLI" : "Web"}
+          {r.savedQuestionId ? " · Saved run" : ""} ·{" "}
+          {new Date(r.createdAt).toLocaleString()} ·{" "}
+          {r.status.toLowerCase().replaceAll("_", " ")}
+        </small>
+      </div>
       {message ? (
         <div className={r.answer ? "answer" : "clarification"}>
           <Markdown
@@ -162,7 +173,11 @@ function Result({
             <ul className="choices">
               {choices.map((choice) => (
                 <li key={choice}>
-                  <button type="button" aria-pressed={reply === choice} onClick={() => type(choice)}>
+                  <button
+                    type="button"
+                    aria-pressed={reply === choice}
+                    onClick={() => type(choice)}
+                  >
                     {choice}
                   </button>
                 </li>
@@ -171,16 +186,22 @@ function Result({
           )}
         </div>
       ) : (
-        r.error || "Thinking…"
+        r.error || (
+          <p className="thinking" role="status">
+            Thinking…
+          </p>
+        )
       )}
       {snap?.pending && (
-        <form className="reply" onSubmit={respond}>
+        <form className="reply" ref={replyForm} onSubmit={respond}>
           <input
             aria-label="Clarification"
             required
             value={reply}
             onChange={(e) => type(e.target.value)}
-            placeholder={choices.length ? "Choose above or type your own answer" : "Your clarification"}
+            placeholder={
+              choices.length ? "Choose or type a reply" : "Your clarification"
+            }
           />
           <button className="primary">Reply</button>
         </form>
@@ -225,6 +246,72 @@ function Result({
 }
 type Binding = { chatId: string; datasetId: string };
 type Dataset = { id: string; name: string };
+
+// SQLite uploads are independent snapshots, even with the same filename.
+function distinguishUploads(rows: Dataset[]) {
+  const counts = new Map<string, number>();
+  return rows.map((row) => {
+    const count = (counts.get(row.name) ?? 0) + 1;
+    counts.set(row.name, count);
+    return count === 1 ? row : { ...row, name: row.name + " (" + count + ")" };
+  });
+}
+
+// Keep the active dataset visible, including when it came from the full picker.
+function DatasetSwitch({
+  datasets,
+  current,
+  select,
+}: {
+  datasets: Dataset[];
+  current: string;
+  select: (id: string) => void;
+}) {
+  const activeIndex = datasets.findIndex((d) => d.id === current);
+  const visible = datasets.slice(0, 3);
+  if (activeIndex >= 3) visible[2] = datasets[activeIndex];
+  return (
+    <div className="rail" role="group" aria-label="Switch dataset">
+      <div className="segments">
+        {activeIndex >= 0 && (
+          <i
+            style={{
+              width: 100 / visible.length + "%",
+              transform: `translateX(${Math.min(activeIndex, 2) * 100}%)`,
+            }}
+          />
+        )}
+        {visible.map((d) => (
+          <button
+            key={d.id}
+            title={d.name}
+            aria-label={d.name}
+            aria-pressed={d.id === current}
+            onClick={() => select(d.id)}
+          >
+            <Database />
+            <span>{d.id === "support" ? "Support" : d.name}</span>
+          </button>
+        ))}
+      </div>
+      <label title="All datasets">
+        <ChevronDown />
+        <select
+          aria-label="Dataset"
+          value={current}
+          onChange={(e) => select(e.target.value)}
+        >
+          {datasets.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 type View = { ds: string; chat: string; slot: string };
 const viewFor = (ds: string, chat = ""): View => ({
   ds,
@@ -247,7 +334,9 @@ function App() {
     [working, setWorking] = useState<Set<string>>(new Set()),
     [schema, toggle] = useState(false),
     [notice, note] = useState(""),
+    [transfer, setTransfer] = useState(""),
     [mobile, menu] = useState(false);
+  const uploading = working.has("upload");
   const text = drafts[slot] ?? "";
   const type = (value: string) =>
     setDrafts((old) => ({ ...old, [slot]: value }));
@@ -257,6 +346,7 @@ function App() {
   const { data: datasets = [], isError } = useQuery<Dataset[]>({
     queryKey: ["datasets"],
     queryFn: () => api("datasets"),
+    select: distinguishUploads,
   });
   const { data: columns = [], isError: schemaError } = useQuery<
     { tableName: string; name: string; type: string }[]
@@ -302,7 +392,7 @@ function App() {
     (!!chat && !belongs(chat)) ||
     turns.some((r) => active(r) && !r.savedQuestionId);
   const reload = () => client.invalidateQueries({ queryKey: ["runs"] });
-  function open(next = viewFor(ds)) {
+  function open(next = viewFor(ds), connectedFile = "") {
     revision.current++;
     activeSlot.current = next.slot;
     selected.current.set(ds, view);
@@ -310,6 +400,7 @@ function App() {
     localStorage.chatId = next.chat;
     localStorage.datasetId = next.ds;
     navigate(next);
+    setTransfer(connectedFile);
     note("");
     menu(false);
     toggle(false);
@@ -317,6 +408,31 @@ function App() {
   function openChat(id: string) {
     open(created[id] ?? viewFor(ds, id));
   }
+  function newChat() {
+    open();
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        menu(false);
+        toggle(false);
+        note("");
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!e.repeat) newChat();
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [view]);
+  // A fast local upload can finish in a single frame. Only the artwork lingers.
+  useEffect(() => {
+    if (!transfer || uploading) return;
+    const timer = window.setTimeout(() => setTransfer(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [transfer, uploading]);
   useEffect(() => {
     // Discard invalid restored IDs only on load, never while navigation or a
     // newly uploaded dataset is still being reflected in the query cache.
@@ -393,17 +509,30 @@ function App() {
       await reload();
     });
   }
-  const name = datasets.find((d) => d.id === ds)?.name || "Select dataset";
+  const dataset = datasets.find((d) => d.id === ds);
+  const name = dataset?.name || "Select dataset";
+  const connecting = uploading && !!transfer;
   const prompts =
     ds === "support"
       ? [
-          "For each queue, what percentage of chats received their first human reply within five minutes? Show met and total counts. Count unanswered chats as misses.",
-          "Which queue has the most unanswered chats?",
-          "Compare average human response times by queue.",
+          {
+            icon: ChartNoAxesColumn,
+            label: "Compare five-minute reply rates by queue",
+            text: "For each queue, what percentage of chats received their first human reply within five minutes? Show met and total counts. Count unanswered chats as misses.",
+          },
+          { icon: Target, label: "Which queue has the most unanswered chats?" },
+          {
+            icon: Clock,
+            label: "Compare average human response times by queue.",
+          },
         ]
       : [
-          "What tables and fields are available?",
-          "Summarize the records in this dataset.",
+          { icon: Table2, label: "What tables and fields are available?" },
+          {
+            icon: ChartNoAxesColumn,
+            label: "Summarize the records in this dataset.",
+          },
+          { icon: Target, label: "How many rows are in each table?" },
         ];
   return (
     <div className={"layout " + (mobile ? "mobile" : "")}>
@@ -416,7 +545,7 @@ function App() {
       )}
       <aside>
         <h2>
-          <span className="mark">✳</span>Fieldnote
+          <StrandMark /> Strand
           <button
             className="hamb"
             aria-label="Dismiss menu"
@@ -425,14 +554,18 @@ function App() {
             <X />
           </button>
         </h2>
-        <button className="primary" onClick={() => open()}>
+        <button
+          className="new-chat"
+          onClick={newChat}
+          aria-keyshortcuts="Meta+K Control+K"
+        >
           <Plus />
-          New chat
+          <span>New chat</span>
+          <kbd aria-hidden="true">
+            {/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
+          </kbd>
         </button>
-        <h4>
-          <Bookmark />
-          Saved questions
-        </h4>
+        <h4>Saved questions</h4>
         {saved.length === 0 && <small>Save a question to run it again.</small>}
         {saved.map((q) => (
           <div key={q.id} className="row">
@@ -455,15 +588,13 @@ function App() {
             </button>
           </div>
         ))}
-        <h4>
-          <History />
-          Chat history
-        </h4>
+        <h4>Chat history</h4>
         {runs.length === 0 && <small>Your chats will appear here.</small>}
         {[...new Set(runs.map((r) => r.chatId))].map((id) => (
           <button
             key={id}
             className={chat === id ? "selected" : ""}
+            title={runs.findLast((r) => r.chatId === id)?.question}
             onClick={() => openChat(id)}
           >
             <MessageSquare />
@@ -471,38 +602,13 @@ function App() {
           </button>
         ))}
         <div className="foot">
-          <button
-            disabled={working.has("upload")}
-            onClick={() => file.current?.click()}
-          >
-            <Upload />
-            Upload SQLite
-          </button>
-          <input
-            hidden
-            type="file"
-            accept=".db,.sqlite,.sqlite3"
-            ref={file}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f)
-                act("upload", async (current) => {
-                  const form = new FormData();
-                  form.append("file", f);
-                  const d = await api("datasets", form).catch(() => {
-                    throw Error(
-                      "Upload failed. Choose a standalone SQLite file with readable tables (max 32 MB and 500 columns).",
-                    );
-                  });
-                  await client.invalidateQueries({ queryKey: ["datasets"] });
-                  if (current()) {
-                    open(viewFor(d.id));
-                    note("Connected " + d.name);
-                  }
-                });
-            }}
-          />
+          <Database />
+          <div>
+            SQLite workspace
+            <small>
+              {datasets.length} {datasets.length === 1 ? "dataset" : "datasets"}
+            </small>
+          </div>
         </div>
       </aside>
       <main>
@@ -514,75 +620,117 @@ function App() {
           >
             <PanelLeft />
           </button>
-          <label>
-            <Database />
-            {name}
-            <ChevronDown />
-            <select
-              aria-label="Dataset"
-              value={ds}
-              onChange={(e) =>
-                open(
-                  selected.current.get(e.target.value) ??
-                    viewFor(e.target.value),
-                )
-              }
-            >
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button onClick={() => toggle(!schema)}>
+          <div className="compact-brand">
+            <StrandMark /> Strand
+          </div>
+          <DatasetSwitch
+            datasets={datasets}
+            current={ds}
+            select={(id) => {
+              if (id !== ds) open(selected.current.get(id) ?? viewFor(id));
+            }}
+          />
+          <button
+            className="schema"
+            aria-expanded={schema}
+            onClick={() => toggle(!schema)}
+          >
             <Table2 />
             Schema
           </button>
+          <button
+            className="upload"
+            disabled={uploading}
+            onClick={() => file.current?.click()}
+          >
+            <Upload />
+            {uploading ? "Uploading…" : "Upload SQLite"}
+          </button>
+          <input
+            hidden
+            type="file"
+            accept=".db,.sqlite,.sqlite3"
+            ref={file}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f)
+                act("upload", async (current) => {
+                  setTransfer(f.name);
+                  toggle(false);
+                  menu(false);
+                  const form = new FormData();
+                  form.append("file", f);
+                  const d = await api("datasets", form).catch(() => {
+                    if (current()) setTransfer("");
+                    throw Error(
+                      "Upload failed. Choose a standalone SQLite file with readable tables (max 32 MB and 500 columns).",
+                    );
+                  });
+                  await client.invalidateQueries({ queryKey: ["datasets"] });
+                  if (current()) {
+                    open(viewFor(d.id), f.name);
+                    note("Connected " + d.name);
+                  }
+                });
+            }}
+          />
         </header>
         {(notice || isError || bindingError || historyError) && (
-          <button className="notice" onClick={() => note("")}>
+          <button
+            className="notice"
+            aria-live="polite"
+            onClick={() => note("")}
+          >
             {notice || "Cannot reach the backend"}
             <X />
           </button>
         )}
         <section className={turns.length ? "thread" : "empty"}>
-          {turns.length === 0 ? (
-            <>
-              <div className="hero">
-                <Database size={35} />
-                <b>✦</b>
-              </div>
-              <h1>Ask your data</h1>
-              <p>
-                Explore <strong>{name}</strong> in plain language.
+          {(!turns.length || connecting) && (
+            <div className="intro">
+              <StrandArt file={transfer} />
+              <h1>
+                {connecting ? "Connecting" : "Ask your data"}
+                <em>{connecting ? "…" : "."}</em>
+              </h1>
+              <p aria-live="polite">
+                {connecting ? (
+                  <>
+                    Adding <strong>{transfer}</strong> to your datasets
+                  </>
+                ) : (
+                  <>
+                    Explore <strong>{name}</strong> in plain language.
+                  </>
+                )}
               </p>
-            </>
-          ) : (
-            turns.map((r) => (
-              <Result
-                key={r.id}
-                item={r}
-                reload={reload}
-                save={(run) =>
-                  act("save:" + run.id, async (current) => {
-                    await api("questions", {
-                      runId: run.id,
-                      chatId: run.chatId,
-                      question: run.question,
-                    });
-                    await client.invalidateQueries({ queryKey: ["questions"] });
-                    if (current()) note("Question saved");
-                  })
-                }
-              />
-            ))
+            </div>
           )}
+          {turns.map((r) => (
+            <Result
+              key={r.id}
+              item={r}
+              reload={reload}
+              save={(run) =>
+                act("save:" + run.id, async (current) => {
+                  await api("questions", {
+                    runId: run.id,
+                    chatId: run.chatId,
+                    question: run.question,
+                  });
+                  await client.invalidateQueries({ queryKey: ["questions"] });
+                  if (current()) note("Question saved");
+                })
+              }
+            />
+          ))}
           <div ref={bottom} style={{ scrollMarginBottom: 170 }} />
         </section>
         <div className="composer">
           <textarea
             ref={input}
+            aria-label="Ask your data"
             disabled={blocked}
             value={text}
             onChange={(e) => type(e.target.value)}
@@ -603,9 +751,9 @@ function App() {
             }
           />
           <div>
-            <small>
-              <Database />
-              {name}
+            <small title={name}>
+              <i className={dataset && !isError ? "connected" : ""} />
+              <span>{name}</span>
             </small>
             <button
               disabled={blocked || !text.trim()}
@@ -619,43 +767,56 @@ function App() {
         </div>
         {!turns.length && (
           <div className="ideas">
-            <h4>Try a question</h4>
-            {prompts.map((p) => (
+            {prompts.map(({ label, icon: Icon, text = label }) => (
               <button
-                key={p}
+                key={label}
+                title={text}
                 onClick={() => {
-                  type(p);
+                  type(text);
                   input.current?.focus();
                 }}
               >
-                {p}
-                <ArrowUpRight />
+                <span>
+                  <Icon />
+                  <ArrowUpRight />
+                </span>
+                {label}
               </button>
             ))}
           </div>
         )}
       </main>
       {schema && (
-        <div className="drawer">
-          <button onClick={() => toggle(false)}>
-            <X />
-            Close
-          </button>
-          <h2>Schema</h2>
-          {schemaError && <p>Schema unavailable. Check the dataset file.</p>}
-          {[...new Set(columns.map((c) => c.tableName))].map((t) => (
-            <div key={t}>
-              <h4>{t}</h4>
-              {columns
-                .filter((c) => c.tableName === t)
-                .map((c) => (
-                  <p key={c.name}>
-                    {c.name} <small>{c.type}</small>
-                  </p>
-                ))}
+        <>
+          <button
+            className="shade"
+            aria-label="Dismiss schema"
+            onClick={() => toggle(false)}
+          />
+          <div className="drawer" role="dialog" aria-label="Schema">
+            <h2>Schema</h2>
+            <button autoFocus onClick={() => toggle(false)}>
+              <X />
+              Close
+            </button>
+            <div className="schema-name">
+              <Database /> {name}
             </div>
-          ))}
-        </div>
+            {schemaError && <p>Schema unavailable. Check the dataset file.</p>}
+            {[...new Set(columns.map((c) => c.tableName))].map((t) => (
+              <div key={t}>
+                <h4>{t}</h4>
+                {columns
+                  .filter((c) => c.tableName === t)
+                  .map((c) => (
+                    <p key={c.name}>
+                      {c.name} <small>{c.type}</small>
+                    </p>
+                  ))}
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

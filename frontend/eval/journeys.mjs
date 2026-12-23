@@ -290,6 +290,20 @@ async function U4({ p, c, lab, enter, input, ready, menu, shot }) {
       (await input(p).inputValue()) === draft,
       "Composer contains " + JSON.stringify(await input(p).inputValue()),
     );
+    // The visible switcher and the full dataset picker must navigate identically.
+    const tabs = p.locator(".segments button");
+    for (const [index, expected] of [[0, "support"], [1, id]]) {
+      await tabs.nth(index).click();
+      const aligned = await p.locator(".segments").evaluate((el, index) => {
+        const tab = el.querySelector("button[aria-pressed=true]");
+        if (tab !== el.querySelectorAll("button")[index]) return false;
+        const pill = el.querySelector("i").getBoundingClientRect();
+        const rect = tab.getBoundingClientRect();
+        return Math.abs(pill.x - rect.x) < 1 && Math.abs(pill.width - rect.width) < 1;
+      }, index);
+      c.check("Dataset highlight follows tab " + index, aligned && (await selected(p)) === expected);
+    }
+    c.check("Switching with the tabs restores the draft", (await input(p).inputValue()) === draft);
   } finally {
     binding.resolve();
     ack.resolve();
