@@ -27,3 +27,10 @@ python3 demo/support.py batch support.db
 ```
 
 These tests check fixture values and reference SQL. Model-generated SQL still needs the live smoke test.
+
+## Run checks · verified offline
+
+- Five simultaneous saved executions (three CLI submissions and two web API submissions) → five visible, two held, third enters after one release, all complete, peak two.
+- Ten simultaneous duplicate submissions → same ID and one provider invocation. Recover by key after restart. Changed payload rejected. Fresh key produces independent result.
+- Limit one → provider error frees capacity. Busy interactive turn returns active ID.
+- Simulated abandoned queued and running rows → startup marks interrupted, zero automatic provider calls.
