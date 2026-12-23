@@ -32,6 +32,19 @@ Each invocation compiles Java, seeds missing demo rows, starts a loopback-only M
 
 The batch is idempotent. Use Maven clean to reset generated fixtures and build outputs.
 
+## Evaluate the app
+
+After setup, install Chrome and export `SARVAM_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
+
+```sh
+./evaluate.sh                    # Full suite, including paid model and judge calls
+./evaluate.sh --offline          # Credit-free backend, CLI and browser tests
+```
+
+- [Results and interpretation](docs/EVALUATION.md) · [Scenario catalog](docs/EVAL-PLAN.md)
+- Exit 1 means a required check failed, needs review or is blocked. Open the report even on failure.
+- Live defaults allow 360 requests total and stop new calls after 450,000 reported tokens. Keep your key out of the repo.
+
 ## Persistent run API
 
 Run `mvn test` for credit-free HTTP integration tests. The tests use real ADK, an ephemeral Spring server, file-backed SQLite and a fake model transport. Run only the five-request check with:

@@ -1,49 +1,57 @@
-# Basic evaluation
+# Evaluation
 
-## Required offline tests · no credits
+[Scenario catalog](EVAL-PLAN.md) · [Setup](../README.md#setup)
 
-| Case | Pass condition |
+| Command | Coverage |
 |---|---|
-| SLA rule | First human reply at 299 or 300 seconds qualifies. 301 and unanswered miss. Ignore bots. Returns moves from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. |
-| Duplicate requests | Race identical UUIDs and retry after a lost response. One run, one execution, same result. Fresh UUID → new history entry. |
-| Concurrency | Submit five distinct runs through both clients. Hold two fake calls open and see five runs. Release one, observe a third start before releasing the other. All finish, peak two. |
+| `./evaluate.sh` | 39 scenarios, 52 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
+| `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests. |
+| `./evaluate.sh --resume=RUN_ID` | Resume an incomplete run with the same configuration. Include `--offline` for an offline run. Completed attempts stay unchanged. |
+| `./evaluate.sh --resume=RUN_ID --report` | Rebuild the HTML from recorded evidence without running tests. |
+| `node --test frontend/eval/score.test.mjs` | Check scoring, missing trials, review history and numeric comparisons. |
 
-## One opt-in live smoke test
+## Read the result
 
-- Ask the [demo question](HLD.md#demo-and-independent-check) against the baseline with DeepSeek V4.1 Flash through Sarvam.
-- Inspect the actual tool result. Check the final Markdown with one separate judge call against the four expected rows and labeled units.
-- Report pass, fail or review with a short reason. A judge error is never a pass. No judge in regular chat or offline tests.
+- Open `evaluations/<run-id>/report.html`. Filter, expand a scenario, inspect traces and enlarge screenshots.
+- `results.json` holds original attempts. Optional `reviews.json` records evidence rechecks. `metrics.json` holds the score and any original totals.
+- **Scenario pass rate** = scenarios passing every required attempt ÷ all scheduled scenarios. A blocked or inconclusive check never counts as a pass.
+- **Judge acceptance** = accepted answers ÷ answers submitted for grading. Excludes calibration and earlier failures that produced no answer. A high rate can coexist with broken workflows.
+- **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
+- Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
-Defer efficiency scoring, broader prompts and judge calibration until the chatbot works.
+## Baseline · app revision 59169b2
 
-## Local fixture check
+| Area | Reviewed | Findings |
+|---|---:|---|
+| Memory | 3/6 | M2 failed to persist a formatting preference once. M5 lost the metric in a saved follow-up. M6 reused human time after changing the default to bot. |
+| Data | 3/7 | D1 and D6 stopped for clarification. D4 failed after tool calls on renamed fields. D7 also named queues outside the requested subset. |
+| Browser and CLI | 8/9 | U4 displayed a title from the other dataset while bindings loaded, switched back after a late response and discarded drafts on both viewports. |
+| Reliability | 8/8 | Five requests, duplicate recovery, controlled concurrency, restart and memory checks passed. |
+| Security | 4/4 | Read-only operations, marker redaction and dataset routing passed the tested cases. |
+| Fixtures and judge | 4/4 | Three fixture checks and all five judge controls passed. |
+| Packaging | 0/1 | Blocked. No Compose configuration. A clean-clone startup and seed-once probe still needs wiring when packaging lands. |
 
-From the repository root with Python 3.9+ and SQLite 3.24+ (fixture generator only. For the full suite install the MCP dependencies in the README)
+- **Reviewed** · 30/39 scenarios (76.9%), 42/52 attempts, 55/58 answers accepted. Original automated result was 25/39 with 47/58 accepted.
+- Rechecked preference fields against original storage and follow-up inputs. Repeated the e-commerce reload assertion on the persisted database. Allowed rounding when precision was unspecified.
+- Regraded seven malformed responses and two incomplete references on the unchanged answers. One M5 grading rejection concerned extra facts absent from the reference. The saved run independently stalled for clarification.
+- Same model for app and judge. 287 app and 72 judge calls, 413,108 reported tokens including rechecks. Live results can vary. Future runs do not reuse these reviews.
+- The three complete demo questions produced Returns 240/300 → 240/320. Both historical answers, timestamps and traces survived a restart. E-commerce returned Audio ₹2,500 and Books ₹1,200.
+- Credit-free repeat · 22/24, same U4 failure and packaging blocker. No application fixes included.
 
-```sh
-python3 -m unittest discover -s tests -v
-python3 demo/support.py seed support.db
-python3 demo/support.py batch support.db
-```
+## Configuration
 
-These tests check fixture values and reference SQL. Model-generated SQL still needs the live smoke test.
+| Setting | Default |
+|---|---|
+| `SARVAM_API_KEY` or `SARVAM_ENV_FILE` | Export a key or provide a private file with one unquoted `SARVAM_API_KEY=...` line. |
+| `EVAL_MODEL` | App model. An override applies to the evaluation transport only. |
+| `EVAL_JUDGE_MODEL` | `deepseekv4.1-flash-1214` |
+| `EVAL_SEED` / `EVAL_REPEATS` | 431 / 3. Repeat M1, M2, D1 and U7. |
+| `EVAL_CALLS` / `EVAL_TOKENS` | 360 requests / 450,000 reported tokens. Check before dispatch. The final response can cross the token threshold. |
+| `EVAL_BROWSER` / `EVAL_OPEN` | Chrome / 0. Set `EVAL_OPEN=1` on macOS to open the finished report. |
 
-## Run checks · verified offline
+## Isolation and limits
 
-- Five simultaneous saved executions (three CLI submissions and two web API submissions) → five visible, two held, third enters after one release, all complete, peak two.
-- Ten simultaneous duplicate submissions → same ID and one provider invocation. Recover by key after restart. Changed payload rejected. Fresh key produces independent result.
-- Limit one → provider error frees capacity. Busy interactive turn returns active ID.
-- Simulated abandoned queued and running rows → startup marks interrupted, zero automatic provider calls.
-
-## Memory and streaming checks
-
-- Live HTTP → pause on bot vs human, disconnect, reply with human and a precision preference. First answer had correct averages but mislabeled total rows as answered rows. Tightened counting instructions.
-- Restart → repeat with saved precision. Counts and averages matched SQLite. Prior answer preserved. The instruction change cannot guarantee future SQL correctness.
-- Live CLI → receive SSE prompt, reply on stdin, finish same run. Orders fastest at 159.8 seconds after demo batch.
-- Offline → restart and compare trace, reject duplicate reply, run another chat with cap one during pause, force compaction, check saved meanings and updated formatting.
-
-## Browser checks
-
-- Chrome → support SLA, inspect execution details, save, upload e-commerce fixture, inspect schema, calculate paid revenue, reload and return to the saved support history.
-- Fresh Returns 240/300 (80%). Separate post-batch fixture 240/320 (75%). Paid category totals matched SQLite (Audio 2500 INR, Books 1200 INR).
-- Mobile viewport 390 × 844 → invalid upload rejected and a saved rerun created a second entry.
+- Fresh temporary SQLite files and loopback ports. Real Java, ADK, MCP and CLI. The test-only transport controls inference. Browser cases use scripted replies except live D3 and U7.
+- R8 kills the real process with active, permit-waiting and paused work. It inserts a pre-dispatch row to cover the short queued state.
+- First failed prerequisite ends that journey. Other journeys continue. Repeated trials start from new chats or isolated datasets.
+- Missing credentials, browser or services leave visible gaps. Do not interpret three trials as a population accuracy estimate.

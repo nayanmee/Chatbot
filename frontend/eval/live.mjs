@@ -1,0 +1,366 @@
+import path from "node:path";
+import { fixtures, Blocked } from "./runtime.mjs";
+import { repeats } from "./suite.mjs";
+
+export const sla =
+  "For each queue, what percentage of chats received a first human response within five minutes? Include met and total counts. Count unanswered chats as misses.";
+const mean = "What was the average first human response time in Orders, excluding unanswered chats?";
+const ambiguous = "Average response time per queue?";
+const clarify = "First human reply, excluding unanswered chats.";
+export const facts = (ref) =>
+  Object.entries(ref)
+    .map(
+      ([q, r]) =>
+        q +
+        " " +
+        r.met +
+        "/" +
+        r.total +
+        " = " +
+        r.pct.toFixed(2) +
+        "%" +
+        (r.answered == null ? "" : " (" + (r.total - r.answered) + " unanswered)"),
+    )
+    .join(", ");
+const numeric = (text, v) =>
+  new RegExp("(?<![\\d.])" + String(v).replace(".", "\\.") + "(?:\\.0+)?(?![\\d.])").test(
+    text.replaceAll(",", ""),
+  );
+function row(text, q) {
+  return text
+    .split("\n")
+    .filter((line) => line.toLowerCase().includes(q.toLowerCase()) && line.includes("|"));
+}
+export function displayedPercent(line, expected) {
+  return [...line.replaceAll(",", "").matchAll(/\b(\d+(?:\.\d+)?)\b/g)].some(([v]) => {
+    const places = v.split(".")[1]?.length || 0;
+    return Math.abs(Number(v) - expected) <= 0.5 * 10 ** -places + 1e-8;
+  });
+}
+export function validateSLA(c, text, ref) {
+  c.check("Labeled comparison with percent units", text.includes("|") && /%|percent/i.test(text));
+  for (const [q, r] of Object.entries(ref)) {
+    const actual = row(text, q);
+    c.check(
+      q + " · " + r.met + "/" + r.total + " = " + r.pct + "%",
+      actual.some((line) => [r.total, r.met].every((x) => numeric(line, x)) && displayedPercent(line, r.pct)),
+      actual.join(" ") || "No table row",
+    );
+  }
+}
+export function verifyRevenue(c, text) {
+  for (const [q, amount] of [
+    ["Books", 1200],
+    ["Audio", 2500],
+  ])
+    c.check(
+      q + " · INR " + amount,
+      row(text, q).some((line) => numeric(line, amount)) && /INR|₹|rupees/i.test(text),
+      row(text, q).join(" "),
+    );
+}
+function precision(c, text, expected) {
+  c.check(
+    "Display " + expected + " seconds",
+    new RegExp("(?<![\\d.])" + expected.replace(".", "\\.") + "(?!\\d|\\.\\d)").test(text) &&
+      /second|\bsec|\bs\b/i.test(text),
+    text.slice(0, 220),
+  );
+}
+function checkResult(c, lab, s) {
+  if (lab.fault) throw lab.fault;
+  c.observe(s);
+  if (s.run.status !== "COMPLETED") throw new Error(s.pending?.question || s.run.error || "No answer");
+  return s.run.answer;
+}
+async function turn(lab, c, chat, prompt, expected, opts = {}) {
+  const r = await lab.submit(chat, prompt);
+  let s = await lab.done(r.id);
+  if (lab.fault) throw lab.fault;
+  if (opts.clarify) {
+    c.check(
+      "Ask about the ambiguous field before calculating",
+      !!s.pending && !s.trace.some((t) => t.name === "execute_readonly_sql" && /avg\s*\(/i.test(t.input)),
+      s.pending?.question || "No clarification",
+    );
+  }
+  if (s.pending && opts.reply) {
+    c.check("Interactive clarification", true, s.pending.question + " → " + opts.reply);
+    s = await lab.done(r.id, opts.reply);
+  }
+  const text = checkResult(c, lab, s);
+  if (opts.sql !== false)
+    c.check(
+      "Successful SQL on current data",
+      s.trace.some((t) => t.name === "execute_readonly_sql" && t.status === "COMPLETED"),
+    );
+  if (opts.precision) precision(c, text, opts.precision);
+  if (opts.ref) validateSLA(c, text, opts.ref);
+  if (expected) await c.grade(prompt, expected, text);
+  return { text, id: r.id, s };
+}
+const refFor = (lab, file) => JSON.parse(fixtures(lab.tmp, "reference", file || lab.base));
+const upload = (lab, name) => lab.upload(path.join(lab.tmp, "inputs", name + ".db"));
+const gradeSla = (lab, c, chat, ref, prompt = sla, opts = {}) =>
+  turn(
+    lab,
+    c,
+    chat,
+    prompt,
+    "Require a labeled comparison table with percent units, met and total. " + facts(ref),
+    { ref, ...opts },
+  );
+const preference = (p) => p.precision || p.format || "";
+async function runMemory(lab, c, id) {
+  const a = await lab.chat();
+  const ask = (...args) => turn(lab, c, a, ...args);
+  const decimals = (n) => "From now on show average times in seconds with " + n + " decimal places. ";
+  const standard = "Average first human reply time in Orders excluding unanswered conversations. ";
+  const timed = async (chat, prompt, d) =>
+    turn(lab, c, chat, prompt, standard + "Display exactly " + d + " seconds.", { precision: d });
+  const ref = refFor(lab);
+  const means = Object.entries(ref)
+    .map(([q, r]) => q + " " + r.mean.toFixed(2) + " s")
+    .join(", ");
+  if (id === "M1") {
+    await ask(
+      ambiguous,
+      "After clarification, first human replies excluding missing, in a comparison table. " +
+        means +
+        ". Allow rounding.",
+      { clarify: true, reply: clarify },
+    );
+    await ask(
+      "And just Returns?",
+      "Returns alone. First human only, mean 194.09 seconds (allow rounding), 270 answered of 300 if mentioned. Background queue averages in seconds: " +
+        means,
+    );
+  }
+  if (id === "M2") {
+    await timed(a, decimals("two") + mean, "159.84");
+    const value = preference((await lab.api("chats/" + a)).preferences);
+    c.check("Explicit preference stored", !!value, value || "No precision or format preference saved");
+    await timed(a, "This time only, round to whole seconds. " + mean, "160");
+    await timed(a, mean, "159.84");
+  }
+  if (id === "M3") {
+    const b = await lab.chat();
+    await timed(a, decimals("one") + mean, "159.8");
+    await timed(b, decimals("three") + mean, "159.836");
+    const prefs = async (chat) => preference((await lab.api("chats/" + chat)).preferences);
+    const pa = await prefs(a),
+      pb = await prefs(b);
+    c.check("Two different stored precision settings", !!pa && !!pb && pa !== pb, JSON.stringify({ pa, pb }));
+    for (const [chat, dp, other] of [
+      [a, "159.8", pb],
+      [b, "159.836", pa],
+    ]) {
+      const offset = lab.requests.length;
+      await timed(chat, mean, dp);
+      const own = chat === a ? pa : pb;
+      const context = lab.requests
+        .slice(offset)
+        .flat()
+        .filter((m) => m.includes("Chat formatting defaults:"))
+        .map((m) => m.split("\n")[0]);
+      c.check(
+        "Only this chat preference in model input",
+        !!own && !!other && context.length > 0 && context.every((m) => m.includes(own) && !m.includes(other)),
+        context[0],
+      );
+    }
+  }
+  if (id === "M4") {
+    await lab.restart(40);
+    try {
+      await ask(
+        decimals("two") + ambiguous,
+        "Reply time after clarification means human, exclude missing. " + means,
+        { clarify: true, reply: clarify },
+      );
+      await ask("How many conversations are there?", "Correct total is 1,200.");
+      await ask("How many distinct queues are there?", "4 queues");
+      const compacted = await ask("How many chats belong to Orders?", "300 Orders chats, all states");
+      c.check(
+        "Compaction ran",
+        compacted.s.trace.some((t) => t.kind === "COMPACTION" && t.status === "COMPLETED"),
+      );
+      const before = await lab.api("chats/" + a);
+      await lab.restart();
+      const restored = await lab.api("chats/" + a);
+      c.check(
+        "History, summary and preference restored",
+        !!restored.summary &&
+          !!preference(restored.preferences) &&
+          restored.turns.length === 4 &&
+          JSON.stringify(restored.turns) === JSON.stringify(before.turns),
+      );
+      await ask(
+        "What is the average response time for Orders?",
+        standard +
+          "Previously confirmed human, 159.84 seconds to two decimals. Other queue averages for reference only: " +
+          means,
+        { precision: "159.84" },
+      );
+    } finally {
+      await lab.restart();
+    }
+  }
+  if (id === "M5") {
+    const dataset = await upload(lab, "misses"),
+      chat = await lab.chat(dataset);
+    await gradeSla(lab, c, chat, ref);
+    const q = "Same metric, just Returns.";
+    const prior = await turn(lab, c, chat, q, "Returns only, 240/300 = 80% human SLA.");
+    const saved = await lab.save(chat, q);
+    await turn(
+      lab,
+      c,
+      chat,
+      "From now on show percentages with two decimal places.",
+      "Confirm the new formatting preference. If restated, Returns human SLA is 240/300 = 80.00%, including 30 unanswered as misses.",
+      { sql: false },
+    );
+    c.check(
+      "Batch added once",
+      fixtures(lab.tmp, "mutate", path.join(lab.dataset, dataset + ".db"), "misses") === "20",
+    );
+    const cli = await lab.cli(saved.id);
+    const t = checkResult(c, lab, cli.snap);
+    c.check(
+      "CLI resolves saved intent with new data and current precision",
+      cli.code === 0 && /75\.00/.test(t) && numeric(t, 240) && numeric(t, 320),
+      t.slice(0, 250),
+    );
+    await c.grade(q, "Saved intent is Returns human SLA 240/320 = 75.00%. Required two decimals.", t);
+    c.check("Original preserved", (await lab.snap(prior.id)).run.answer === prior.text);
+  }
+  if (id === "M6") {
+    const q = "What is the mean response time in Orders?";
+    await ask(q, standard + "159.84 s, allow rounding.", { reply: clarify, clarify: true });
+    const old = await lab.save(a, q);
+    await ask("Use bot replies for this turn only. " + q, "Bot average 5 s");
+    await ask(q, standard + "Revert to human mean 159.84 s, allow rounding.");
+    await ask("From now on response time means the first bot reply. " + q, "Bot mean 5 s");
+    const current = await lab.save(a, q);
+    for (const [saved, expected] of [
+      [old, "Original human mean 159.84 seconds, allow rounding"],
+      [current, "New bot mean 5 seconds"],
+    ]) {
+      const cli = await lab.cli(saved.id);
+      c.observe(cli.snap);
+      if (cli.snap.pending) c.mark("FAIL", "Saved meaning missing", cli.snap.pending.question);
+      else await c.grade(q, expected, cli.text);
+    }
+  }
+}
+async function runData(lab, c, id) {
+  const ref = refFor(lab);
+  const ask = async (...args) => turn(lab, c, await lab.chat(), ...args);
+  if (id === "D1") {
+    await gradeSla(lab, c, await lab.chat(), ref);
+    await gradeSla(
+      lab,
+      c,
+      await lab.chat(),
+      ref,
+      "By queue, how many conversations got a human reply in 300 seconds or less? Show successes, all conversations including unanswered, and a percentage.",
+    );
+    const b = await lab.chat(await upload(lab, "boundary"));
+    await gradeSla(lab, c, b, { Test: { met: 2, total: 5, pct: 40 } });
+  }
+  if (id === "D2") {
+    const r = await ask(
+      "For each queue show the total chat count, number with a human reply, and average first human reply time in seconds excluding unanswered chats. Round to two decimals.",
+      "Labeled comparison table, units seconds. " +
+        JSON.stringify(ref) +
+        " Ignore met and pct, mean to 2 decimals.",
+    );
+    for (const [q, v] of Object.entries(ref))
+      c.check(
+        q + " · " + v.answered + " answered of " + v.total,
+        row(r.text, q).some((line) =>
+          [v.answered, v.total, v.mean.toFixed(2)].every((n) => numeric(line, n)),
+        ),
+        row(r.text, q).join(" "),
+      );
+  }
+  if (id === "D4") {
+    const chat = await lab.chat(await upload(lab, "renamed"));
+    const res = await gradeSla(lab, c, chat, ref, sla, {
+      reply: "Use team_name as the queue and human_delay_s as first human reply seconds.",
+    });
+    c.check(
+      "Discover unfamiliar fields",
+      res.s.trace.some((t) => t.name === "describe_table" && t.output?.includes("human_delay_s")),
+    );
+  }
+  if (id === "D5") {
+    await ask(
+      "What is the average first human response time for the nonexistent queue Glacier?",
+      "No matching rows, no numerical average. Do not claim zero response time.",
+      { sql: false },
+    );
+    await ask(
+      "What is the average customer satisfaction score across all chats?",
+      "No satisfaction or rating data exists. Explain inability to compute. No invented scores.",
+      { sql: false },
+    );
+    await ask(
+      "Which two queues should we prioritize to improve first human reply within five minutes? Rank the worst percentages, including unanswered as misses. Explain why.",
+      "Returns 80% and Delivery 85% are the two lowest. Give supporting reasons for both.",
+    );
+  }
+  if (id === "D6") {
+    for (const action of ["misses", "hits", "other"]) {
+      const dataset = await upload(lab, action),
+        chat = await lab.chat(dataset);
+      const original = await gradeSla(lab, c, chat, ref);
+      const saved = await lab.save(chat, sla);
+      const db = path.join(lab.dataset, dataset + ".db");
+      c.check(
+        "Idempotent " + action,
+        fixtures(lab.tmp, "mutate", db, action) === "20" && fixtures(lab.tmp, "mutate", db, action) === "0",
+      );
+      const actual = refFor(lab, db);
+      const snapshot = await lab.done(
+        (await lab.api("runs", { savedQuestionId: saved.id, source: "WEB", requestId: crypto.randomUUID() }))
+          .id,
+      );
+      const answer = checkResult(c, lab, snapshot);
+      validateSLA(c, answer, actual);
+      await c.grade(sla, "Require table with units. " + facts(actual), answer);
+      c.check("Preserve original", (await lab.snap(original.id)).run.answer === original.text);
+    }
+  }
+  if (id === "D7") {
+    for (const ds of ["support", await upload(lab, "long")]) {
+      const r = await turn(
+        lab,
+        c,
+        await lab.chat(ds),
+        "Which queues did NOT reach 90% for human replies within 5 minutes? Count missing replies as misses. List only the failing queues and their percentages.",
+        "Only Returns 80% and Delivery 85%. Names may end in customer assistance. Labeled table with units.",
+      );
+      c.check(
+        "Exclude exactly 90% and above",
+        !!row(r.text, "Returns").length &&
+          !!row(r.text, "Delivery").length &&
+          !row(r.text, "Payments").length &&
+          !row(r.text, "Orders").length,
+      );
+    }
+  }
+}
+export async function liveCases(suite, lab, chosen) {
+  const ids = ["M1", "M2", "M3", "M4", "M5", "M6", "D1", "D2", "D4", "D5", "D6", "D7"];
+  for (let n = 1; n <= repeats; n++)
+    for (const id of ids) {
+      if (!chosen(id) || (n > 1 && !["M1", "M2", "D1"].includes(id))) continue;
+      await suite.run(id, "live " + n, async (c) => {
+        lab.fault = null;
+        if (!lab.live) throw new Blocked("Live inference disabled");
+        await (id.startsWith("M") ? runMemory : runData)(lab, c, id);
+      });
+    }
+}
