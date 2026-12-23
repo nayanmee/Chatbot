@@ -1,0 +1,51 @@
+services:
+  mcp:
+    build:
+      context: .
+      target: mcp
+    networks: [tools]
+    environment:
+      DATASET_ROOT: /data/datasets
+    volumes:
+      - datasets:/data/datasets:ro
+      - auth:/run/fieldnote
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1',8787),2).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build:
+      context: .
+      target: backend
+    depends_on:
+      mcp:
+        condition: service_healthy
+    networks: [tools, default]
+    ports:
+      - "127.0.0.1:${FIELDNOTE_PORT:-8080}:8080"
+    environment:
+      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
+      MODEL_LIMIT: "${MODEL_LIMIT:-2}"
+      COMPACT_TOKENS: "${COMPACT_TOKENS:-8000}"
+      DATASET_ROOT: /data/datasets
+      RUN_DB: /data/state/runs.db
+      MCP_URL: http://mcp:8787/mcp
+    volumes:
+      - datasets:/data/datasets
+      - history:/data/state
+      - auth:/run/fieldnote:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/datasets/support/schema', timeout=3)"]
+      interval: 4s
+      timeout: 5s
+      retries: 15
+
+networks:
+  tools:
+    internal: true
+volumes:
+  datasets:
+  history:
+  auth:

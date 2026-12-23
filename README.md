@@ -2,7 +2,38 @@
 
 Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
 
+## Start with Docker Compose
+
+Prerequisites · a running Docker engine, Docker Compose v2.20+ and `SARVAM_API_KEY` exported privately in your shell. Run from the repository root.
+
+```sh
+docker compose up --build --wait
+```
+
+Open [Fieldnote](http://127.0.0.1:8080). The first build downloads dependencies. The UI opens with 1,200 synthetic support conversations. Startup uses no model credits.
+
+- **Port** · Set `FIELDNOTE_PORT` before startup to change the loopback port. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
+- **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.
+- **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
+
+### Reproduce the saved-question demo
+
+1. In **Customer support**, ask “For each queue, what percentage of chats received a first human response within 300 seconds inclusive? Include met and total counts. Count unanswered chats as misses.”
+2. Select **Save question**, copy its ID from the sidebar and close the browser.
+3. Append 20 Returns misses and run the saved question from the repository root. Replace `SAVED_ID` with the copied UUID.
+
+```sh
+docker compose exec -T backend python3 demo/support.py batch /data/datasets/support.db
+./run-question SAVED_ID
+```
+
+4. Reopen the chat. Compare the two timestamped answers and their execution details. Returns should move from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. Repeating the batch adds zero rows.
+
+Each new run can consume credits. Answer clarification prompts in the terminal. To recover a request after a disconnect, use `./run-question SAVED_ID REQUEST_UUID` with the printed request UUID. Omit it for a new execution.
+
 ## Setup
+
+For development, standalone smoke checks and the evaluation suite, use the local tools below. The Compose demo above needs no local Java, Node or Python installation.
 
 Use Node 22+, JDK 21 or newer, Maven 3.9+, Python 3.13 and curl. From the repository root:
 
@@ -34,7 +65,7 @@ The batch is idempotent. Use Maven clean to reset generated fixtures and build o
 
 ## Evaluate the app
 
-After setup, install Chrome and export `SARVAM_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
+After setup, install Chrome and start Docker for the packaging check. Export `SARVAM_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
 
 ```sh
 ./evaluate.sh                    # Full suite, including paid model and judge calls
@@ -43,6 +74,7 @@ After setup, install Chrome and export `SARVAM_API_KEY` for live tests. The runn
 
 - [Results and interpretation](docs/EVALUATION.md) · [Scenario catalog](docs/EVAL-PLAN.md)
 - Exit 1 means a required check failed, needs review or is blocked. Open the report even on failure.
+- The Compose check uses a disposable project, a dummy key and an ephemeral loopback port. It removes only that project's test volumes.
 - Live defaults allow 360 requests total and stop new calls after 450,000 reported tokens. Keep your key out of the repo.
 
 ## Persistent run API
@@ -90,7 +122,7 @@ curl -sS http://127.0.0.1:8080/api/runs
 - New submission → 202. Retry → 200 with original run. Conflicting payload or busy interactive chat → 409.
 - GET /api/runs/{id} retrieves current status. The CLI subscribes to the SSE snapshot stream and accepts clarification replies from stdin.
 - RUN_DB defaults to runs.db. Use one backend instance per DB. Startup interrupts unfinished work without replaying paid calls.
-- MODEL_LIMIT defaults to 2 shared permits. The dataset is currently support.db. Interactive sessions restore chat-scoped history and preferences from SQLite.
+- MODEL_LIMIT defaults to 2 shared permits. The default dataset is support.db. Interactive sessions restore chat-scoped history and preferences from SQLite.
 
 ## Chat memory and live traces
 

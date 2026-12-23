@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "Usage: ./run-question SAVED_ID [REQUEST_UUID]" >&2
+  exit 2
+fi
+exec docker compose exec -T backend java app.RunQuestion "$@"

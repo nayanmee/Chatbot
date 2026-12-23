@@ -1,0 +1,18 @@
+# Keep local credentials, databases, build outputs and evaluation results out.
+**
+!Dockerfile
+!pom.xml
+!src/main/**
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.mjs
+!frontend/*.tsx
+!frontend/*.css
+!mcp_server/*.py
+!mcp_server/requirements.txt
+!demo/support.py
+!demo/ecommerce.py
+!docker/*.sh
+!docker/*.py

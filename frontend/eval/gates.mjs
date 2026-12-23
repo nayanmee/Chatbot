@@ -1,5 +1,6 @@
 import fs from "node:fs";
-import { exec, Blocked } from "./runtime.mjs";
+import { exec } from "./runtime.mjs";
+import { packaging } from "./compose.mjs";
 const java = {
   R1: "fiveDistinctRequestsAcrossBothClients",
   R2: "duplicateRaceLostResponseAndRestart",
@@ -7,7 +8,12 @@ const java = {
   R4: "recoverAbandonedRunsWithoutAutomaticReplay",
   R5: "clarificationAndSessionSurviveReconnect",
   R6: "compactionKeepsOriginalHistoryAndRecentTurns",
-  R7: "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
+  R7: [
+    "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
+    "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",
+    "ongoingFormattingAndMetricDefinitionsHaveDifferentLifetimes",
+    "lastDispatchAfterClarificationIsReservedForAnAnswer",
+  ],
   S2: "secretsNeverReachTrace",
 };
 const python = {
@@ -35,23 +41,16 @@ export async function gates(suite, built) {
     } catch (e) {
       error = e.message;
     }
-    for (const [id, name] of Object.entries(map)) {
+    for (const [id, names] of Object.entries(map)) {
       await suite.run(id, kind, async (c) => {
-        const [status, reason] = cases[name] || ["BLOCKED", error || "Test not found"];
-        c.mark(status, name, reason);
+        for (const name of [names].flat()) {
+          const [status, reason] = cases[name] || ["BLOCKED", error || "Test not found"];
+          c.mark(status, name, reason);
+        }
       });
     }
     for (const [name, [status, reason]] of Object.entries(cases))
-      if (!Object.values(map).includes(name) && status !== "PASS") throw Error(name + " " + reason);
+      if (!Object.values(map).flat().includes(name) && status !== "PASS") throw Error(name + " " + reason);
   }
-  await suite.run("P1", "startup", async () => {
-    const found = ["compose", "docker-compose"].some((n) =>
-      ["yml", "yaml"].some((x) => fs.existsSync(n + "." + x)),
-    );
-    throw new Blocked(
-      found
-        ? "Clean checkout and second-start verification pending"
-        : "No Compose file. Clean startup and seed persistence are unverified.",
-    );
-  });
+  await suite.run("P1", "startup", packaging);
 }
