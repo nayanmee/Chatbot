@@ -18,7 +18,7 @@ Defer efficiency scoring, broader prompts and judge calibration until the chatbo
 
 ## Local fixture check
 
-From the repository root with Python 3.9+ and SQLite 3.24+ (standard library only)
+From the repository root with Python 3.9+ and SQLite 3.24+ (fixture generator only. For the full suite install the MCP dependencies in the README)
 
 ```sh
 python3 -m unittest discover -s tests -v
