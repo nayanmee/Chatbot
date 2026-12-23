@@ -66,11 +66,13 @@ export async function packaging(c) {
 import json, urllib.request
 from pathlib import Path
 body = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name="execute_readonly_sql",
-            arguments=dict(sql="SELECT count(*) FROM conversations")))
+            arguments=dict(basis="specified", sql="SELECT count(*) FROM conversations")))
 req = urllib.request.Request("http://mcp:8787/mcp", data=json.dumps(body).encode(), headers={
     "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
     "X-Service-Token": Path("/run/fieldnote/mcp-token").read_text(), "X-Dataset-ID": "support"})
 response = json.load(urllib.request.urlopen(req, timeout=5))
+if "error" in response or response["result"].get("isError"):
+    raise RuntimeError("MCP rejected the startup count query")
 print(json.loads(response["result"]["content"][0]["text"])["rows"][0][0])
 `,
       );
