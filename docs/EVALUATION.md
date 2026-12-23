@@ -30,7 +30,21 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 - **Release** requires a complete full run and every P0 passing. The process exits 1 on missing coverage or an unresolved P0. Offline success alone cannot clear release.
 - Compare with the latest completed run matching mode, version, seed, repeat count and judge. Compare screenshots manually. This suite checks functionality and layout constraints, not pixel equality.
 
-## Latest results · December 23
+## Generic instructions · December 23
+
+| Build `3049b7f` · one live attempt per scenario | Passed | Failed | Review |
+|---|---:|---:|---:|
+| Offline | 24/24 | 0 | 0 |
+| Live application | 4/14 | 9 | 1 |
+| Judge calibration | 1/1 | 0 | 0 |
+| Combined | 29/39 (74.4%) | 9 | 1 |
+
+- Release check failed. M1 and M4 skipped clarification. M6 calculated before asking. D7 paused for a boundary decision and did not reach the second fixture.
+- M2 and M3 displayed the requested precision. Some instructions were stored under `units`, which the evaluator did not check. D2 and D6 included SQL-backed facts missing from the judge's reference. Raw scores stand.
+- Both regression checks passed. Valid clarification choices reached the user and a requested caveat survived alongside a table.
+- 222 model and 46 judge requests used 475,924 reported tokens. Resumed with `EVAL_REPEATS=1`, `EVAL_TOKENS=500000` and `EVAL_CALLS=282`. No live case repeated.
+
+## Earlier results · December 23
 
 | Coverage | Evidence |
 |---|---|
