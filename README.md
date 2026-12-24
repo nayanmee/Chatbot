@@ -1,10 +1,17 @@
 # Strand · data chat
 
-Real Google ADK Java runner → model API → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
+Strand lets support leads ask questions about SQLite data, inspect tool calls and rerun saved questions as new records arrive. The web client and CLI share one Spring Boot backend and run history.
+
+[Saved question demo](#reproduce-the-saved-question-demo) · [Credit-free checks](#credit-free-checks) · [Architecture](docs/architecture.md)
 
 ## Start with Docker Compose
 
-Prerequisites · a running Docker engine with Linux containers, Docker Compose v2.20+ and internet access for the first build. Run from the repository root.
+Prerequisites · a running Docker engine with Linux containers, Docker Compose v2.20+ and internet access for the first build. Clone the repository and start both services.
+
+```sh
+git clone https://github.com/nayanmee/Chatbot.git
+cd Chatbot
+```
 
 ```sh
 docker compose up --build --wait
@@ -79,6 +86,19 @@ docker compose exec -T backend java app.RunQuestion SAVED_ID
 - If you saved Q5 of ten questions, the new chat contains Q1–Q4 and the selected Q5 answer. The original chat keeps all ten. Each chat can take its own follow-ups.
 
 Each new run can consume credits. Answer clarification prompts in the terminal. If input closes while a reply is pending, the CLI exits with code 2 and prints a resume command. To recover a request after a disconnect, use `./run-question SAVED_ID REQUEST_UUID` with the printed request UUID. Omit it for a new execution.
+
+## Credit-free checks
+
+Run from the repository root with Python 3, JDK 21+ and Maven 3.9+. No API key is required.
+
+```sh
+python3 -m unittest discover -s tests -p test_support.py -v
+mvn "-Dtest=RunsTest#duplicateRaceLostResponseAndRestart+fiveDistinctRequestsAcrossBothClients" test
+```
+
+- **Dataset rule** · A human reply at exactly 300 seconds counts. A missing reply is a miss. Check the baseline and the repeatable batch.
+- **Retries** · Concurrent duplicates share a run. Retry after a lost response and restart.
+- **Capacity** · Hold two fake calls open, inspect all five runs, release one slot and check that a third starts. All five must finish with peak concurrency of two.
 
 ## Setup
 
