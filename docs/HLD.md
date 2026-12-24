@@ -32,9 +32,20 @@
 2. Return run ID. Backend continues if the client disconnects. Reconnect with full state and live updates.
 3. Load chat context or saved intent. Compact older turns if needed. Show progress.
 4. ADK calls the model through a shared fair semaphore. Release immediately on completion. Include compaction and follow-ups.
-5. Model selects MCP discovery, preview or SQL tools. Persist sanitized events before SSE. Feed results back to the model.
+5. For data requests, the model selects MCP discovery, preview or SQL tools. Persist sanitized events before SSE. Feed results back to the model.
 6. Ambiguous field → ask_user → persist pending call → release resources → resume same run on UI or CLI reply.
 7. Store the final Markdown or useful failure and timestamps. Answer first, collapsed trace with timings, tokens when available and redacted details.
+
+## Intent routing
+
+The first model call chooses a tool. No separate classifier or extra model call is needed for social replies.
+
+```text
+Standalone greeting, thanks or help → respond_conversationally → backend reply → end
+Data request, even with a greeting  → normal agent flow → evidence checks
+```
+
+Only the backend writes the conversational reply. Help can suggest questions using the selected schema. Data claims still require evidence.
 
 ## What survives
 
