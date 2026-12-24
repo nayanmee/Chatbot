@@ -16,6 +16,7 @@ import app.RunStore.*;
 final class RunApi implements AutoCloseable {
     private final RunStore store;
     private final ChatAgent agent;
+    private final Datasets datasets;
     private final WorkspaceSettings settings;
     private final ApiKeySettings keys;
     // Every step and clarification in a run uses the same account and limits.
@@ -23,7 +24,8 @@ final class RunApi implements AutoCloseable {
     private final ConcurrentMap<UUID,Execution> executions = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings, ApiKeySettings keys) {
+    RunApi(RunStore store, ChatAgent agent, WorkspaceSettings settings, ApiKeySettings keys, Datasets datasets) {
+        this.datasets = datasets;
         this.store = store;
         this.agent = agent;
         this.settings = settings;
@@ -71,7 +73,8 @@ final class RunApi implements AutoCloseable {
         try {
             if (!store.start(run.id())) return;
             var execution = executions.get(run.id());
-            String answer = agent.answer(run,execution.limits(),execution.tools(),execution.client());
+            String answer = ChatHelp.reply(run.question(), () -> datasets.schema(store.memory.dataset(run.chatId())));
+            if (answer == null) answer = agent.answer(run,execution.limits(),execution.tools(),execution.client());
             if (answer == null) {
                 paused = true;
                 return;

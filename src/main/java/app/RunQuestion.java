@@ -72,7 +72,7 @@ public final class RunQuestion {
                 } else if (span.hasNonNull("promptTokens")) {
                     log.println("  Prompt tokens: " + span.get("promptTokens"));
                 }
-            } else if (kind.equals("TOOL") && !state.equals("RUNNING")) {
+            } else if (kind.equals("TOOL") && !state.equals("RUNNING") && !state.equals("WAITING_FOR_USER")) {
                 String action = switch (name) {
                     case "list_tables" -> "List tables";
                     case "describe_table" -> "Inspect table schema";
@@ -120,7 +120,7 @@ public final class RunQuestion {
                             }
                             case "COMPLETED" -> {
                                 String answer = run.path("answer").asText();
-                                boolean terminal = System.console() != null || "terminal".equals(System.getenv("CLI_STYLE"));
+                                boolean terminal = "terminal".equals(System.getenv("CLI_STYLE"));
                                 if (terminal) {
                                     System.err.println("\nResults");
                                     answer = TerminalTable.render(answer);

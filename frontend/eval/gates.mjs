@@ -35,6 +35,10 @@ const java = {
     "upgradeKeepsLegacyTotalsSeparateFromPerPromptUsage",
   ],
   R7: [
+    "snapshotsNeverEchoContextOrModelAnswer",
+    "alignsRowsAndPreservesSurroundingText",
+    "localHelpUsesBoundSchemaAndMixedRequestsStillNeedEvidence",
+    "conversationalRoutingRejectsExtraInstructionsAndUnsafeIdentifiers",
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
     "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",
     "onlyCompletedSavedExecutionsCanBranch",
@@ -94,7 +98,7 @@ export async function gates(suite, built) {
         if (!built) throw Error("Build failed");
         const start = Date.now();
         exec("mvn", ["-q", "test", "-Dmaven.test.failure.ignore=true"]);
-        for (const name of ["RunsTest", "UploadSettingsTest", "SqlTimeoutSettingsTest", "MeasureChoiceTest", "AnswerQualityTest", "ApiKeySettingsTest"]) {
+        for (const name of ["RunsTest", "UploadSettingsTest", "SqlTimeoutSettingsTest", "MeasureChoiceTest", "AnswerQualityTest", "ApiKeySettingsTest", "CliOutputTest"]) {
           const file = "target/surefire-reports/TEST-app." + name + ".xml";
           if (fs.statSync(file).mtimeMs < start - 10) throw Error("No fresh JUnit evidence for " + name);
           Object.assign(cases, JSON.parse(exec(process.env.PYTHON, ["frontend/eval/gates.py", kind, file])));

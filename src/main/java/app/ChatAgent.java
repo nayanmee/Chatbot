@@ -37,7 +37,9 @@ final class ChatAgent {
 
     private List<Memory.Turn> history(Run run, WorkspaceSettings.Values limits, ChatCompletionsClient client) {
         if (run.savedQuestionId()!=null) return List.of();
-        var turns = memory.recent(run.chatId());
+        // Local help belongs in visible history, not in model context or paid compaction.
+        var turns = memory.recent(run.chatId()).stream()
+            .filter(t -> ChatHelp.intent(t.question()) == ChatHelp.Intent.OTHER).toList();
         int keep = limits.recentTurns();
         int threshold = limits.compactTokens();
         // Approximate only. Keep the most recent complete turns verbatim.
