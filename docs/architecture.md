@@ -126,6 +126,16 @@ See [trade-offs](tradeoffs.md) for the lost UUID case.
 - Disable extension loading. Check defensive mode and trusted-schema settings for uploaded databases.
 - Verify driver support before implementation. See [SQLite security guidance](https://www.sqlite.org/security.html).
 
+## Security limitations and future improvements
+
+Strand assumes trusted local use. The backend selects the dataset and MCP enforces read-only SQL independently of the model.
+
+| Limitation | Proposed improvement |
+|---|---|
+| Prompt injection in user messages, rows or column names can distort answers. | Test direct overrides and malicious datasets against known results. |
+| The model could mistake dataset text for a lasting user preference. | Require explicit user confirmation before saving a preference or definition. |
+| Read-only queries can expose unnecessary sensitive values to the model or in saved traces. | Restrict sensitive columns and mask values before model calls and trace storage. |
+
 ## Agent and clarification
 
 - One agent reviews its own SQL and results. No separate verifier model.
