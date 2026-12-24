@@ -4,7 +4,7 @@ Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streama
 
 ## Start with Docker Compose
 
-Prerequisites · a running Docker engine and Docker Compose v2.20+. Run from the repository root.
+Prerequisites · a running Docker engine with Linux containers, Docker Compose v2.20+ and internet access for the first build. Run from the repository root.
 
 ```sh
 docker compose up --build --wait
@@ -16,7 +16,7 @@ Choose **Add API key** or **Settings → Sarvam API key**. Paste your key and se
 
 Use the dataset tabs or the dropdown to return to each dataset’s last chat and unsent draft in the current tab. Press **⌘ K** or **Ctrl K** for a new chat. The upload animation respects reduced motion.
 
-- **Port** · Set `FIELDNOTE_PORT` before startup to change the loopback port. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
+- **Port** · If 8080 is busy, put `FIELDNOTE_PORT=18085` in a local `.env` file before starting and open [port 18085](http://127.0.0.1:18085). Keep the same project name and directory for all commands. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
 - **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.
 - **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
 
@@ -65,6 +65,12 @@ docker compose exec -T backend python3 demo/support.py batch /data/datasets/supp
 ```
 
 4. Reopen **Saved questions** and select the title. Compare the web and CLI results and their execution details. Returns should move from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. Repeating the batch adds zero rows.
+
+In PowerShell, replace `./run-question SAVED_ID` with the direct Compose command below. Append the same request UUID to retry.
+
+```powershell
+docker compose exec -T backend java app.RunQuestion SAVED_ID
+```
 
 ### Follow up on a result
 
