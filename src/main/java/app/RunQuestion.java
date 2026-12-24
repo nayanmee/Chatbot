@@ -20,15 +20,17 @@ public final class RunQuestion {
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 1 || args.length > 2)
-            throw new IllegalArgumentException("Usage: RunQuestion <saved-id> [request-uuid]");
-        var saved = UUID.fromString(args[0]);
-        var key = args.length == 2 ? UUID.fromString(args[1]) : UUID.randomUUID();
+        var ids = new java.util.ArrayList<>(java.util.List.of(args));
+        boolean verbose = ids.remove("--verbose");
+        if (ids.size() < 1 || ids.size() > 2 || ids.contains("--verbose"))
+            throw new IllegalArgumentException("Usage: RunQuestion [--verbose] <saved-id> [request-uuid]");
+        var saved = UUID.fromString(ids.get(0));
+        var key = ids.size() == 2 ? UUID.fromString(ids.get(1)) : UUID.randomUUID();
         System.err.println("Request UUID: " + key);
         var endpoint = URI.create(System.getenv().getOrDefault("CHAT_URL", "http://127.0.0.1:8080") + "/api/runs");
         var id = submit(endpoint, saved, key);
         System.err.println("Run: " + id);
-        if (!follow(URI.create(endpoint + "/" + id), key)) {
+        if (!follow(URI.create(endpoint + "/" + id), key, verbose)) {
             System.err.println("Clarification pending. Resume with ./run-question " + saved + " " + key);
             System.exit(2);
         }
@@ -52,18 +54,39 @@ public final class RunQuestion {
         }
     }
 
-    private static void printTrace(JsonNode trace, Set<String> seen) {
+    static void printTrace(JsonNode trace, Set<String> seen, boolean verbose, java.io.PrintStream log) {
         for (var span : trace) {
             String state = span.path("status").asText();
-            if (seen.add(span.path("seq").asText()+":"+state))
-                System.err.println(span.path("name").asText()+" "+state+" "
-                    +span.path("input").asText("")+" "+span.path("output").asText(""));
+            String kind = span.path("kind").asText();
+            String name = span.path("name").asText();
+            String id = span.path("seq").asText();
+            if (!seen.add(id + ":" + state)) continue;
+            if (verbose) {
+                log.printf("[%s] %s  %s%n", id, name, state);
+                // Model context can contain the entire conversation and the final answer.
+                if (kind.equals("TOOL")) {
+                    String input = span.path("input").asText("");
+                    if (!input.isBlank() && seen.add("input:" + id)) log.println("  Input: " + input);
+                    String output = span.path("output").asText("");
+                    if (!output.isBlank()) log.println("  Output: " + output);
+                } else if (span.hasNonNull("promptTokens")) {
+                    log.println("  Prompt tokens: " + span.get("promptTokens"));
+                }
+            } else if (kind.equals("TOOL") && !state.equals("RUNNING")) {
+                String action = switch (name) {
+                    case "list_tables" -> "List tables";
+                    case "describe_table" -> "Inspect table schema";
+                    case "execute_readonly_sql" -> "Run read-only SQL";
+                    default -> name.replace('_', ' ');
+                };
+                log.println((state.equals("COMPLETED") ? "✓ " : "[" + state + "] ") + action);
+            }
         }
     }
 
     // Keep receiving snapshots while stdin is blocked. Another client can answer
     // the pending question, in which case this process should still print the result.
-    private static boolean follow(URI runUri, UUID key) throws Exception {
+    private static boolean follow(URI runUri, UUID key, boolean verbose) throws Exception {
         var input = new BufferedReader(new InputStreamReader(System.in));
         var seen = new java.util.HashSet<String>();
         var events = new LinkedBlockingQueue<Event>();
@@ -80,7 +103,7 @@ public final class RunQuestion {
                     case Disconnected d -> throw d.error();
                     case Snapshot update -> {
                         var snapshot = update.data();
-                        printTrace(snapshot.path("trace"), seen);
+                        printTrace(snapshot.path("trace"), seen, verbose, System.err);
                         var run = snapshot.path("run");
                         switch (run.path("status").asText()) {
                             case "QUEUED", "RUNNING" -> pending = null;
@@ -93,7 +116,22 @@ public final class RunQuestion {
                                     printPrompt(prompt);
                                 }
                             }
-                            case "COMPLETED" -> { System.out.println(run.path("answer").asText()); return true; }
+                            case "COMPLETED" -> {
+                                String answer = run.path("answer").asText();
+                                boolean terminal = System.console() != null || "terminal".equals(System.getenv("CLI_STYLE"));
+                                if (terminal) {
+                                    System.err.println("\nResults");
+                                    answer = TerminalTable.render(answer);
+                                }
+                                System.out.println(answer);
+                                if (terminal && run.hasNonNull("finishedAt")) {
+                                    var elapsed = java.time.Duration.between(
+                                        java.time.Instant.parse(run.get("createdAt").asText()),
+                                        java.time.Instant.parse(run.get("finishedAt").asText()));
+                                    System.err.printf(java.util.Locale.ROOT, "%n✓ Completed in %.1f s%n", elapsed.toMillis()/1000.0);
+                                }
+                                return true;
+                            }
                             default -> throw new IllegalStateException(run.path("error").asText());
                         }
                     }

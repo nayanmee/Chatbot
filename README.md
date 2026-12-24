@@ -74,6 +74,8 @@ docker compose exec -T backend python3 demo/support.py batch /data/datasets/supp
 
 4. Reopen **Saved questions** and select the title. Compare the web and CLI results and their execution details. Returns should move from 240/300 (80%) to 240/320 (75%). Other queues stay unchanged. Repeating the batch adds zero rows.
 
+The terminal shows progress and one answer. Use `./run-question --verbose SAVED_ID` for model status, prompt token counts and tool inputs and outputs. These details can include dataset values. To inspect an existing run without starting another one, include its printed request UUID as the last argument. Redirect stdout to save the original Markdown. Progress and trace messages go to stderr.
+
 In PowerShell, replace `./run-question SAVED_ID` with the direct Compose command below. Append the same request UUID to retry.
 
 ```powershell
