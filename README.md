@@ -25,7 +25,8 @@ Use the dataset tabs or the dropdown to return to each dataset’s last chat and
 
 - **Port** · If 8080 is busy, put `FIELDNOTE_PORT=18085` in a local `.env` file before starting and open [port 18085](http://127.0.0.1:18085). Keep the same project name and directory for all commands. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
 - **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the API key. MCP has an internal network and read-only dataset access.
-- **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
+- **IPL cricket** · Choose **Upload SQLite** and select [datasets/ipl.db](datasets/ipl.db) from the clone. Ask “Which season had the most matches?” Expect 2013 with 76 matches. [Source, license and more questions](datasets/README.md).
+- **E-commerce** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
 
 ### Update an uploaded database
 

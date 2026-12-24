@@ -29,3 +29,6 @@ evaluations/
 *.db3-*
 *.db.bak
 *.duckdb
+
+# Only the verified public demo database belongs in Git.
+!/datasets/ipl.db
