@@ -50,7 +50,7 @@ flowchart LR
     end
     API --> DB[(Run history)]
     E --> DB
-    M --> Sarvam
+    M --> Provider
 ```
 
 - One local backend process. No separate worker service or message broker.
@@ -147,7 +147,7 @@ See [trade-offs](tradeoffs.md) for the lost UUID case.
 
 ## Framework decision
 
-- Java + Google ADK only. One agent → shared permit-limited BaseLlm adapter → Sarvam Token Factory V2 (DeepSeek V4.1 Flash).
+- Java + Google ADK only. One agent → shared permit-limited BaseLlm adapter → model API V2 (DeepSeek V4.1 Flash).
 - App owns run IDs, deduplication, persistence, restart policy and REST/SSE.
 - Verify tool-call IDs across follow-ups and clarification. Test concurrency, failure cleanup and no automatic paid replay.
 

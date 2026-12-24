@@ -13,7 +13,7 @@ import java.time.Instant;
 final class ModelCatalog {
     record Info(String id, int contextLength) {}
     // Published window for DeepSeek V4.1 Flash 1214, also used by offline runs.
-    private Info current = new Info(SarvamModel.MODEL_ID, 1_048_576);
+    private Info current = new Info(ProviderModel.MODEL_ID, 1_048_576);
     @FunctionalInterface interface Lookup {
         HttpResponse<String> get(String key) throws IOException, InterruptedException;
     }
@@ -27,7 +27,7 @@ final class ModelCatalog {
     }
 
     static HttpResponse<String> request(String key) throws IOException, InterruptedException {
-        var request = HttpRequest.newBuilder(URI.create(SarvamModel.API + "models"))
+        var request = HttpRequest.newBuilder(URI.create(ProviderModel.API + "models"))
             .timeout(Duration.ofSeconds(5)).header("Authorization","Bearer " + key).GET().build();
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -52,7 +52,7 @@ final class ModelCatalog {
             if (code != 200) return 503;
             Integer length = contextLength(response.body());
             if (length == null) return 503;
-            current = new Info(SarvamModel.MODEL_ID,length);
+            current = new Info(ProviderModel.MODEL_ID,length);
             refreshAt = Instant.now().plus(Duration.ofHours(6));
             return 200;
         } catch (InterruptedException e) {
@@ -66,7 +66,7 @@ final class ModelCatalog {
     static Integer contextLength(String catalog) throws IOException {
         for (var entry : new ObjectMapper().readTree(catalog).path("data")) {
             var length = entry.path("context_length");
-            if (SarvamModel.MODEL_ID.equals(entry.path("id").asText()) &&
+            if (ProviderModel.MODEL_ID.equals(entry.path("id").asText()) &&
                     length.isIntegralNumber() && length.canConvertToInt() && length.intValue() > 0)
                 return length.intValue();
         }

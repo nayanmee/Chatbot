@@ -1,4 +1,4 @@
-# Sarvam Code · Design checklist
+# Strand · Design checklist
 
 [Requirements](requirements.md) · [Trade-offs](tradeoffs.md) · Implementation plan · Java MVC backend · Python MCP · SQLite
 
@@ -18,7 +18,7 @@
 
 - [x] Agree [basic evaluation scope](EVALUATION.md). Test results are tracked separately.
 - [x] 1. Reproducible support fixture, batch command and offline rule test.
-- [x] 2. Java ADK → Sarvam → Python MCP → SQLite → answer. Verify tool IDs and the real model early.
+- [x] 2. Java ADK → Provider → Python MCP → SQLite → answer. Verify tool IDs and the real model early.
 - [x] 3. Persist runs, enforce retry identity and model limit. Run duplicate and five-request tests.
 - [x] 4a. Persistent chat context, saved meanings, interactive CLI, SSE history and clarification.
 - [x] 4b. React chat, dataset registration and uploads, browser integration.

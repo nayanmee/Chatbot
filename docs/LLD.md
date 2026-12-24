@@ -27,7 +27,7 @@ Dataset 1 ─── * Chat 1 ─── * SavedQuestion
 ## Workspace key
 
 - `GET /api/settings/api-key` → configured, source, environment availability and a random revision. The browser never receives a stored key.
-- `POST` with key + revision → fresh Sarvam `GET /v2/models` → confirm model and window → atomic owner-only file replacement → activate client. Failures leave the prior client and file intact.
+- `POST` with key + revision → fresh Provider `GET /v2/models` → confirm model and window → atomic owner-only file replacement → activate client. Failures leave the prior client and file intact.
 - `DELETE` with `If-Match` revision → remove override and restore environment. Stale changes → 409. Missing key → 428 for new runs. History and duplicate requests remain available.
 - Web and CLI pin the client at submission, including compaction and clarification. Rotating keys preserves the shared model semaphore.
 
@@ -94,7 +94,7 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 
 ## Workspace settings
 
-- `GET /api/model` → configured model ID and context length. Cache the matching Sarvam catalog entry for six hours. If unavailable, use the last known limit or the documented 1,048,576 tokens and retry after five minutes.
+- `GET /api/model` → configured model ID and context length. Cache the matching Provider catalog entry for six hours. If unavailable, use the last known limit or the documented 1,048,576 tokens and retry after five minutes.
 - Each model trace saves nullable `promptTokens` alongside its output. SSE and historical snapshots expose the same value. The chat meter uses the latest finished `MODEL` step in the current turn, excluding compaction and generated tokens.
 - The slider and numeric input share `compactTokens` (1–64,000). Compaction estimates chat history at four characters per token and keeps the configured number of recent turns intact.
 

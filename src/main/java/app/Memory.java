@@ -75,7 +75,7 @@ final class Memory {
 
     static String clean(String text) {
         if (text == null) return "";
-        for (String name : List.of("SARVAM_API_KEY", "MCP_TOKEN")) {
+        for (String name : List.of("STRAND_API_KEY", "SARVAM_API_KEY", "MCP_TOKEN")) {
             var secret = System.getenv(name);
             if (secret != null && !secret.isBlank()) text = text.replace(secret, "[redacted]");
         }

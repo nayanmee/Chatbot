@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
-final class SarvamModel extends BaseLlm implements AutoCloseable {
+final class ProviderModel extends BaseLlm implements AutoCloseable {
     static final String MODEL_ID = "deepseekv4.1-flash-1214";
     static final String API = "https://api.sarvam.ai/v2/";
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -22,11 +22,11 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
     private final io.reactivex.rxjava3.core.Scheduler waits =
         Schedulers.from(executor, true);
 
-    SarvamModel(String key, int limit) {
+    ProviderModel(String key, int limit) {
         this(key, limit, null);
     }
 
-    SarvamModel(String key, int limit, ChatCompletionsClient provider) {
+    ProviderModel(String key, int limit, ChatCompletionsClient provider) {
         super(MODEL_ID);
         if (limit < 1) throw new IllegalArgumentException("Invalid model limit");
         permits = new ModelPermits(limit);
@@ -88,11 +88,11 @@ final class SarvamModel extends BaseLlm implements AutoCloseable {
                 }
                 // A correction reuses the ADK session. Keep genuine tool calls and results,
                 // but do not send a rejected text payload back as an example to imitate.
-                var contents = request.contents().stream().map(SarvamModel::safeContext).toList();
+                var contents = request.contents().stream().map(ProviderModel::safeContext).toList();
                 return invoke(client,request.toBuilder().contents(contents).build(), memory, run, kind, checks);
             }
             @Override public BaseLlmConnection connect(LlmRequest request) {
-                return SarvamModel.this.connect(request);
+                return ProviderModel.this.connect(request);
             }
         };
     }

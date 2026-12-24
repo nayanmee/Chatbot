@@ -1,6 +1,6 @@
 # Strand · data chat
 
-Real Google ADK Java runner → Sarvam Token Factory → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
+Real Google ADK Java runner → model API → Python MCP over Streamable HTTP → read-only SQLite. The React client is served by Spring Boot. The standalone smoke test uses a separate synthetic fixture.
 
 ## Start with Docker Compose
 
@@ -12,12 +12,12 @@ docker compose up --build --wait
 
 Open [Strand](http://127.0.0.1:8080). The first build downloads dependencies. The UI opens with 1,200 synthetic support conversations. Startup uses no model credits.
 
-Choose **Add API key** or **Settings → Sarvam API key**. Paste your key and select **Verify and save**. Strand checks Sarvam’s model catalog before enabling new web and CLI questions. You can also export `SARVAM_API_KEY` privately before startup.
+Choose **Add API key** or **Settings → API key**. Paste your key and select **Verify and save**. Strand checks the provider’s model catalog before enabling new web and CLI questions. You can also export `STRAND_API_KEY` privately before startup.
 
 Use the dataset tabs or the dropdown to return to each dataset’s last chat and unsent draft in the current tab. Press **⌘ K** or **Ctrl K** for a new chat. The upload animation respects reduced motion.
 
 - **Port** · If 8080 is busy, put `FIELDNOTE_PORT=18085` in a local `.env` file before starting and open [port 18085](http://127.0.0.1:18085). Keep the same project name and directory for all commands. Set `MODEL_LIMIT` to change the shared model concurrency limit (default 2).
-- **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the Sarvam key. MCP has an internal network and read-only dataset access.
+- **Persistence** · `docker compose down` preserves data. Start again with the same command. Named volumes keep history, uploads and the generated MCP credential. Only the backend gets the API key. MCP has an internal network and read-only dataset access.
 - **Second dataset** · Run `docker compose cp backend:/app/target/ecommerce.db ./ecommerce.db`. Choose **Upload SQLite**, select that file and ask “For each category, show revenue in INR from paid purchases only, using units times unit price.” Expect Audio ₹2,500 and Books ₹1,200.
 
 ### Update an uploaded database
@@ -32,7 +32,7 @@ Updates replace the entire SQLite file. Keep a backup if you need the previous r
 
 **Model access** · One key per local installation. A verified key takes priority over the environment. A failed check keeps the old key. **Remove saved key** restores the environment key if present. Active runs keep their original key through clarification.
 
-The masked field clears after saving. The backend keeps the key in an owner-only plaintext file next to the history database (`/data/state/runs.db.sarvam-key` in Compose). Keep Strand on loopback. Anyone with access to this workspace can use or replace its key. Share the source code and keep your data volumes private.
+The masked field clears after saving. The backend keeps the key in an owner-only plaintext file next to the history database. Keep Strand on loopback. Anyone with access to this workspace can use or replace its key. Share the source code and keep your data volumes private.
 
 Open **Settings** in the sidebar, edit limits and choose **Save changes**. On mobile, open the menu first. **Restore defaults** previews the server defaults until you save.
 
@@ -93,7 +93,7 @@ python -m pip install -r mcp_server/requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-The tests use no credits. The following commands use paid model calls. Export SARVAM_API_KEY privately in the shell first. Never commit credentials.
+The tests use no credits. The following commands use paid model calls. Export STRAND_API_KEY privately in the shell first. Never commit credentials.
 
 ```sh
 ./smoke.sh
@@ -114,7 +114,7 @@ The batch is idempotent. Use Maven clean to reset generated fixtures and build o
 
 ## Evaluate the app
 
-After setup, install Chrome and start Docker for the packaging check. Export `SARVAM_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
+After setup, install Chrome and start Docker for the packaging check. Export `STRAND_API_KEY` for live tests. The runner builds the current checkout, uses isolated temporary services and writes a self-contained report under `evaluations/<run-id>/report.html`.
 
 ```sh
 ./evaluate.sh --offline          # Credit-free backend, CLI and browser tests
@@ -137,7 +137,7 @@ Run `mvn test` for credit-free HTTP integration tests. The tests use real ADK, a
 mvn -Dtest=RunsTest#fiveDistinctRequestsAcrossBothClients test
 ```
 
-To try the live run service locally, activate the Python environment above. Use Settings after startup or export `SARVAM_API_KEY` privately. Run these commands in the same shell.
+To try the live run service locally, activate the Python environment above. Use Settings after startup or export `STRAND_API_KEY` privately. Run these commands in the same shell.
 
 ```sh
 (cd frontend && npm ci && npm run build)
@@ -147,7 +147,7 @@ export DATASET_ROOT="$PWD/data/datasets"
 mkdir -p "$DATASET_ROOT"
 python demo/support.py seed "$DATASET_ROOT/support.db"
 export MCP_TOKEN=$(python -c 'import secrets; print(secrets.token_hex(32))')
-env -u SARVAM_API_KEY python mcp_server/server.py &
+env -i PATH="$PATH" MCP_TOKEN="$MCP_TOKEN" DATASET_ROOT="$DATASET_ROOT" python mcp_server/server.py &
 MCP_PID=$!
 java -cp "target/classes:$(cat target/cp)" app.Application
 # After stopping Java with Ctrl-C

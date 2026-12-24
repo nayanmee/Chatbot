@@ -142,7 +142,7 @@ try {
     built = true;
   });
   if (focused) {
-    if (!canPay) errors.push("Set SARVAM_API_KEY or SARVAM_ENV_FILE to enable focused live checks");
+    if (!canPay) errors.push("Set STRAND_API_KEY or STRAND_ENV_FILE to enable focused live checks");
     else if (built)
       await stage("Focused", () =>
         withLab("agent", true, async (lab) => {
@@ -157,7 +157,7 @@ try {
       if (!skip("J1", "controls")) await suite.calibrate();
       if (built)
         await stage("Live", () => withLab("agent", true, (lab) => liveCases(suite, lab, () => true)));
-    } else errors.push("Set SARVAM_API_KEY or SARVAM_ENV_FILE to enable live tests");
+    } else errors.push("Set STRAND_API_KEY or STRAND_ENV_FILE to enable live tests");
   }
   if (!focused) await stage("Local gates", async () => (await import("./gates.mjs")).gates(suite, built));
   if (built && !focused) {

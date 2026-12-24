@@ -26,7 +26,7 @@ services:
     ports:
       - "127.0.0.1:${FIELDNOTE_PORT:-8080}:8080"
     environment:
-      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
+      STRAND_API_KEY: "${STRAND_API_KEY:-${SARVAM_API_KEY:-}}"
       MODEL_LIMIT: "${MODEL_LIMIT:-2}"
       MAX_MODEL_CALLS: "${MAX_MODEL_CALLS:-10}"
       SQL_TIMEOUT_SECONDS: "${SQL_TIMEOUT_SECONDS:-20}"

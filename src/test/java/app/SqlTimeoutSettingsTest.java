@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SqlTimeoutSettingsTest {
     @TempDir Path dir;
-    private final SarvamModel model = new SarvamModel(null, 2, (request, stream) -> {
+    private final ProviderModel model = new ProviderModel(null, 2, (request, stream) -> {
         throw new AssertionError("Settings must never call the model");
     });
 

@@ -19,19 +19,19 @@ final class ApiKeySettings {
     record Status(boolean configured, String source, String revision, boolean hasEnvironment) {}
     private record Active(Status status, ChatCompletionsClient client, ModelCatalog catalog) {}
     private final Path file;
-    private final SarvamModel model;
+    private final ProviderModel model;
     private final ModelCatalog.Lookup lookup;
     private final ModelCatalog environment;
     private final boolean offline;
     private volatile Active active;
 
-    ApiKeySettings(Environment env, SarvamModel model, ObjectProvider<ModelCatalog.Lookup> lookups,
+    ApiKeySettings(Environment env, ProviderModel model, ObjectProvider<ModelCatalog.Lookup> lookups,
                    ObjectProvider<ChatCompletionsClient> providers) throws IOException {
         this.model = model;
         file = Path.of(env.getProperty("RUN_DB", "runs.db") + ".sarvam-key").toAbsolutePath();
         offline = providers.getIfAvailable() != null;
         lookup = lookups.getIfAvailable(() -> ModelCatalog::request);
-        environment = new ModelCatalog(offline ? null : env.getProperty("SARVAM_API_KEY"), lookup);
+        environment = new ModelCatalog(offline ? null : env.getProperty("STRAND_API_KEY"), lookup);
         active = fallback();
         if (!offline && Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))

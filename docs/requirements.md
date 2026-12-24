@@ -1,4 +1,4 @@
-# Requirements · Assignment brief
+# Requirements
 
 ## Functional
 
@@ -9,7 +9,7 @@
 - Support chat, save and rerun in a frontend.
 - Run saved questions from CLI through the same backend with frontend closed.
 - Expose read-only dataset tools through MCP.
-- Use DeepSeek V4.1 Flash via Sarvam Token Factory for tool selection and answers grounded in results.
+- Use DeepSeek V4.1 Flash via model API for tool selection and answers grounded in results.
 - Lead with the answer. Show comparison labels, values and units in a table or chart. Explain recommendation choices.
 - Show live and historical tool calls for both clients with relevant inputs, status and short results or errors.
 - Record run time, status and answer or useful failure. Rerun on current data.

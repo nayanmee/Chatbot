@@ -15,7 +15,7 @@ export async function packaging(c) {
 
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fieldnote-checkout-"));
   const project = "fieldnote-test-" + randomUUID();
-  const env = { ...process.env, SARVAM_API_KEY: "", FIELDNOTE_PORT: "0" };
+  const env = { ...process.env, STRAND_API_KEY: "", FIELDNOTE_PORT: "0" };
   for (const k of Object.keys(env)) if (k.startsWith("COMPOSE_")) delete env[k];
   const compose = (...args) =>
     exec("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args], {
@@ -86,7 +86,7 @@ print(json.loads(response["result"]["content"][0]["text"])["rows"][0][0])
       "-c",
       `
 import os
-assert 'SARVAM_API_KEY' not in os.environ and not os.path.exists('/data/state/runs.db')
+assert 'STRAND_API_KEY' not in os.environ and not os.path.exists('/data/state/runs.db')
 assert os.statvfs('/data/datasets').f_flag & os.ST_RDONLY
 print('ok')
 `,

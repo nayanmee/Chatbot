@@ -45,11 +45,11 @@ final class WorkspaceSettings {
     record Snapshot(int version, Values values, Values defaults, Map<String,Range> bounds) {}
 
     private final JdbcTemplate db;
-    private final SarvamModel model;
+    private final ProviderModel model;
     private final Values defaults;
     private volatile Snapshot current;
 
-    WorkspaceSettings(RunStore store, SarvamModel model, Environment env) {
+    WorkspaceSettings(RunStore store, ProviderModel model, Environment env) {
         this.db = store.db;
         this.model = model;
         defaults = Values.parse(Map.of(

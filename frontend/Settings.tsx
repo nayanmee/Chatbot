@@ -86,11 +86,11 @@ const keyEndpoint = "/api/settings/api-key";
 // Never display a response body that could include submitted credentials.
 const keyErrors: Partial<Record<number, string>> = {
   400: "Invalid API key. Check the key and retry.",
-  402: "Check your Sarvam credits and billing, then retry.",
+  402: "Check your Provider credits and billing, then retry.",
   403: "This key does not have access to the configured model.",
-  429: "Sarvam’s request limit was reached. Please retry later.",
+  429: "The provider’s request limit was reached. Please retry later.",
   500: "Could not update the key on this server. Check the server and retry.",
-  503: "Sarvam verification is unavailable. Please retry later.",
+  503: "Key verification is unavailable. Please retry later.",
 };
 
 function ApiKeySettings({
@@ -194,7 +194,7 @@ function ApiKeySettings({
           <KeyRound /> Model access
         </legend>
         <div className="api-key-title">
-          <label htmlFor="sarvam-api-key">Sarvam API key</label>
+          <label htmlFor="provider-api-key">API key</label>
           {status && (
             <small className={status.configured ? "key-active" : ""}>
               {status.source === "saved"
@@ -214,7 +214,7 @@ function ApiKeySettings({
             <div className="api-key-entry">
               <div className="setting-input">
                 <input
-                  id="sarvam-api-key"
+                  id="provider-api-key"
                   ref={input}
                   type="password"
                   autoComplete="off"
@@ -295,7 +295,7 @@ function ApiKeySettings({
           {updating
             ? removing
               ? "Removing saved key…"
-              : "Verifying with Sarvam…"
+              : "Verifying key…"
             : !status && !error
               ? "Loading API key status…"
               : message}

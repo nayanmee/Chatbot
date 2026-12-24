@@ -129,7 +129,7 @@ test("a judge blocked before dispatch is not counted as submitted", async () => 
     assert.equal(c.steps[0].status, "BLOCKED");
   `,
     ],
-    { encoding: "utf8", env: { EVAL_CALLS: "1", SARVAM_API_KEY: "offline-placeholder" } },
+    { encoding: "utf8", env: { EVAL_CALLS: "1", STRAND_API_KEY: "offline-placeholder" } },
   );
   assert.equal(child.status, 0, child.stderr);
 });
@@ -232,7 +232,7 @@ test("judge receives bounded same-chat SQL only for the same unchanged fixture",
     assert.ok(c.steps.filter(t => t.expected).every(t => t.status === "REVIEW"));
   `,
     ],
-    { encoding: "utf8", env: { SARVAM_API_KEY: "offline-placeholder" } },
+    { encoding: "utf8", env: { STRAND_API_KEY: "offline-placeholder" } },
   );
   assert.equal(child.status, 0, child.stderr);
 });
@@ -452,7 +452,7 @@ test("focused transport bounds requests and stops on missing usage, even with hi
     ],
     {
       encoding: "utf8",
-      env: { SARVAM_API_KEY: "offline-placeholder", EVAL_CALLS: "500", EVAL_TOKENS: "500000" },
+      env: { STRAND_API_KEY: "offline-placeholder", EVAL_CALLS: "500", EVAL_TOKENS: "500000" },
     },
   );
   assert.equal(child.status, 0, child.stderr);

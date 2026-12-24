@@ -624,7 +624,7 @@ async function verifyKeySettings({ open, c, expectHttp, menu, ready, input, shot
   );
   const add = p.getByRole("button", { name: "Add API key", exact: true });
   const section = p.locator(".api-key-settings");
-  const field = section.locator("#sarvam-api-key");
+  const field = section.locator("#provider-api-key");
   const action = (name) => section.getByRole("button", { name, exact: true });
   const verify = action("Verify and save");
   const remove = action("Remove saved key");

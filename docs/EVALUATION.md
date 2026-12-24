@@ -9,7 +9,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 | Command | Coverage |
 |---|---|
-| `./evaluate.sh` | 43 scenarios, 56 attempts at default settings. Requires Chrome and a Sarvam key for live coverage. |
+| `./evaluate.sh` | 43 scenarios, 56 attempts at default settings. Requires Chrome and an API key for live coverage. |
 | `./evaluate.sh --offline` | 24 scenarios with no provider calls. Includes the three required credit-free tests, a scripted D1 clarification and a D5 comparison error replay under U6. |
 | `./evaluate.sh --focused` | Only D1's five-row upload and D5's recommendation. One live attempt each. Local checks, no paid judge, browser or Docker. |
 | `./evaluate.sh --focused=D5` | Rerun only the recommendation. Use `--focused=D1` for only the boundary. |
@@ -145,7 +145,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 | Setting | Default |
 |---|---|
-| `SARVAM_API_KEY` or `SARVAM_ENV_FILE` | Export a key or provide a private file with one unquoted `SARVAM_API_KEY=...` line. |
+| `STRAND_API_KEY` or `STRAND_ENV_FILE` | Export a key or provide a private file with one unquoted `STRAND_API_KEY=...` line. |
 | `EVAL_MODEL` | App model. An override applies to the evaluation transport only. |
 | `EVAL_JUDGE_MODEL` | `deepseekv4.1-flash-1214` |
 | `EVAL_SEED` / `EVAL_REPEATS` | 431 / 3. Repeat M1, M2, D1 and U7. |

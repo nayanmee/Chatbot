@@ -16,11 +16,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.core.env.Environment;
 
 final class ChatAgent {
-    private final SarvamModel model;
+    private final ProviderModel model;
     private final Environment env;
     private final Memory memory;
 
-    ChatAgent(SarvamModel model, Environment env, Memory memory) {
+    ChatAgent(ProviderModel model, Environment env, Memory memory) {
         this.model = model;
         this.env = env;
         this.memory = memory;

@@ -11,7 +11,7 @@ import java.util.Objects;
 
 public final class Smoke {
     public static void main(String[] args) {
-        var model = new SarvamModel(Objects.requireNonNull(System.getenv("SARVAM_API_KEY")),
+        var model = new ProviderModel(Objects.requireNonNull(System.getenv("STRAND_API_KEY")),
             Integer.parseInt(System.getenv().getOrDefault("MODEL_LIMIT","2")));
         var params = StreamableHttpServerParameters.builder()
             .url("http://127.0.0.1:" + System.getenv().getOrDefault("MCP_PORT","8787") + "/mcp")

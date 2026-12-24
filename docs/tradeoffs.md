@@ -37,7 +37,7 @@
 | Require current evidence for factual answers | A saved preference or past answer cannot authorize a new claim. No separate classifier call. | Exact reformats can reuse one previous result. Value checks can reject paraphrases and cannot prove a complex join, filter or every claim in prose. |
 | Reserve a query and a final answer | A short budget cannot be consumed by optional compaction | Older turns may be omitted. After a clarification, insufficient budget requires a retry. |
 | Recover saved runs by request UUID | A dropped acknowledgement can be confirmed from history without a new charge | A second tab that joined another request may need to retry its alias once to resolve the canonical run. |
-| Google ADK with direct Sarvam adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |
+| Google ADK with direct Provider adapter | Familiar orchestration and one framework | We own tool-call translation, error handling and compatibility tests. |
 | Chat-level memory | Independent preferences and meanings per chat | Users repeat preferences in new chats. |
 | Hybrid compaction | Bounds repeated history while retaining older context | Summaries cost a model call and may omit details. Keep preferences and confirmed meanings separately. |
 | Resolve presentation preferences from the originating chat at run start | UI and CLI follow current preferences | Identical data may display differently across runs. Prior answers retain their formatting. |

@@ -1,6 +1,6 @@
 # Strand evaluation plan
 
-**Scenario catalog.** See [execution and baseline](EVALUATION.md) for the measured results and remaining gaps. Keep the [assignment requirements](requirements.md) as the release checklist.
+**Scenario catalog.** See [execution and baseline](EVALUATION.md) for the measured results and remaining gaps. Keep the [product requirements](requirements.md) as the release checklist.
 
 ## Start with three failure probes
 

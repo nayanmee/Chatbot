@@ -20,13 +20,13 @@ public class Application {
         return new RunStore(env.getProperty("RUN_DB", "runs.db"));
     }
 
-    @Bean SarvamModel model(Environment env, ObjectProvider<ChatCompletionsClient> providers) {
+    @Bean ProviderModel model(Environment env, ObjectProvider<ChatCompletionsClient> providers) {
         var provider = providers.getIfAvailable();
-        return new SarvamModel(provider == null ? env.getProperty("SARVAM_API_KEY") : null,
+        return new ProviderModel(provider == null ? env.getProperty("STRAND_API_KEY") : null,
             env.getProperty("MODEL_LIMIT", Integer.class, 2), provider);
     }
 
-    @Bean ChatAgent agent(SarvamModel model, Environment env, RunStore store) {
+    @Bean ChatAgent agent(ProviderModel model, Environment env, RunStore store) {
         return new ChatAgent(model, env, store.memory);
     }
 }

@@ -1,4 +1,4 @@
-# Sarvam Code · HLD review
+# Strand · HLD review
 
 [Requirements](requirements.md) · [Detailed decisions](architecture.md) · [Trade-offs](tradeoffs.md) · [Plan](PLAN.md)
 
@@ -12,7 +12,7 @@
       │ Java 21 · Spring Boot MVC  │── RW ── Private SQLite
       │ Chat, runs, trace, history │         chats, runs, events
       │ Virtual threads · ADK      │
-      │ Direct Sarvam adapter      │── 2 permits ── Token Factory
+      │ Direct model adapter         │── 2 permits ── Model API
       └──────┬───────────────┬─────┘               DeepSeek V4.1 Flash
              │               │
        MCP over HTTP         │ RW upload + demo batch
@@ -21,7 +21,7 @@
 ```
 
 - Two Compose services. Spring serves the built UI. Only Spring publishes a host port.
-- Fresh clone + Docker Compose → one startup command. Seed support once. Configure one local key in Settings or through `SARVAM_API_KEY`.
+- Fresh clone + Docker Compose → one startup command. Seed support once. Configure one local key in Settings or through `STRAND_API_KEY`.
 - Startup → mount volumes → migrate state → recover interrupted runs → check MCP readiness → accept requests.
 - Upload a standalone e-commerce SQLite file in the UI. Validate, publish under generated ID and register. Discover unfamiliar tables, fields and types without schema edits.
 - MCP binds the selected dataset server-side. Read-only mount and connection, operation allowlist, single statement, query and output limits.
@@ -81,5 +81,5 @@
 
 - Fake model → five distinct requests across clients, hold two calls, observe all five runs, release one, observe third start, drain all, peak ≤2.
 - Race duplicate UUIDs, lose a response, rerun deliberately. Verify histories and traces survive restart.
-- Real integration → ADK ↔ Sarvam tool-call IDs, Python MCP isolation, pause and resume. Compare displayed counts against independent expectations.
+- Real integration → ADK ↔ Provider tool-call IDs, Python MCP isolation, pause and resume. Compare displayed counts against independent expectations.
 - Fresh-clone startup, offline tests, 2–3 minute demo, one-page design decisions and sanitized chronological sessions remain delivery work.

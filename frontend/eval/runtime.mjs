@@ -11,26 +11,27 @@ export const root = process.cwd();
 const interpreter = process.env.PYTHON || "python3";
 const python = interpreter.includes("/") ? path.resolve(interpreter) : interpreter;
 const appModel = fs
-  .readFileSync("src/main/java/app/SarvamModel.java", "utf8")
+  .readFileSync("src/main/java/app/ProviderModel.java", "utf8")
   .match(/MODEL_ID\s*=\s*"([^"]+)"/)?.[1];
 export const model = process.env.EVAL_MODEL || appModel || "application default";
 export const judgeModel = process.env.EVAL_JUDGE_MODEL || "deepseekv4.1-flash-1214";
-const keyfile = process.env.SARVAM_ENV_FILE;
+const keyfile = process.env.STRAND_ENV_FILE;
 const offline = process.argv.includes("--offline") || process.argv.includes("--report");
 const selection = process.argv.find((arg) => /^--focused(?:=|$)/.test(arg));
 export const focused = !!selection;
 export const focusId = selection?.split("=")[1];
 const key = offline
   ? ""
-  : process.env.SARVAM_API_KEY ||
+  : process.env.STRAND_API_KEY ||
     (keyfile
       ? fs
           .readFileSync(keyfile, "utf8")
-          .match(/^SARVAM_API_KEY=(.+)$/m)?.[1]
+          .match(/^STRAND_API_KEY=(.+)$/m)?.[1]
           ?.trim()
       : "");
+delete process.env.STRAND_API_KEY;
 delete process.env.SARVAM_API_KEY;
-delete process.env.SARVAM_ENV_FILE;
+delete process.env.STRAND_ENV_FILE;
 delete process.env.MCP_TOKEN;
 export const canPay = !!key;
 const token = uuid();
@@ -86,7 +87,7 @@ export async function infer(kind, body) {
     }),
     signal: AbortSignal.timeout(58000),
   });
-  if (!response.ok) throw new Blocked("Sarvam HTTP " + response.status);
+  if (!response.ok) throw new Blocked("Provider HTTP " + response.status);
   const data = await response.json();
   usage.inputTokens += data.usage?.prompt_tokens || 0;
   usage.outputTokens += data.usage?.completion_tokens || 0;

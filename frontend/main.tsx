@@ -60,7 +60,7 @@ async function api(path: string, data?: object) {
   }
   if (r.status === 428) {
     void client.invalidateQueries({ queryKey: ["api-key"] });
-    throw Error("Add a Sarvam API key in Settings to ask a question.");
+    throw Error("Add an API key in Settings to ask a question.");
   }
   if (!r.ok)
     throw Error(
@@ -1114,7 +1114,7 @@ function App() {
                 }}
                 placeholder={
                   keyStatus?.configured === false
-                    ? "Add a Sarvam API key to ask a question."
+                    ? "Add an API key to ask a question."
                     : !keyStatus && keyError
                       ? "Could not check the API key. Open Settings to retry."
                       : blocked

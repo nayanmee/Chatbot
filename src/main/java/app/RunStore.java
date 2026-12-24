@@ -146,7 +146,7 @@ final class RunStore {
             Run run = db.query("""
                 SELECT * FROM runs WHERE request=? OR id=(SELECT run FROM joined_requests WHERE request=?)
                 """, RunStore::map, key, key).stream().findFirst().orElseThrow(() ->
-                    !configured ? new ResponseStatusException(PRECONDITION_REQUIRED, "Add a Sarvam API key in Settings")
+                    !configured ? new ResponseStatusException(PRECONDITION_REQUIRED, "Add an API key in Settings")
                     : new Busy(db.queryForObject("""
                         SELECT id FROM runs WHERE chat=? AND saved IS NULL
                         AND status IN ('QUEUED','RUNNING','WAITING_FOR_USER')

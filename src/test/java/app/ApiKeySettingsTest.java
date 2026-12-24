@@ -45,7 +45,7 @@ class ApiKeySettingsTest {
         };
         return new Reply(200, """
             {"data":[{"id":"%s","context_length":%d}]}
-            """.formatted(SarvamModel.MODEL_ID, window));
+            """.formatted(ProviderModel.MODEL_ID, window));
     };
 
     private record Reply(int statusCode, String body) implements HttpResponse<String> {
@@ -62,7 +62,7 @@ class ApiKeySettingsTest {
             .profiles("offline").initializers(ctx -> ctx.getBeanFactory().registerSingleton("testLookup", lookup))
             .run("--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",
                 "--logging.level.root=WARN", "--RUN_DB=" + dir.resolve("history.db"),
-                "--SARVAM_API_KEY=" + environmentKey);
+                "--STRAND_API_KEY=" + environmentKey);
         api = URI.create("http://127.0.0.1:" + server.getWebServer().getPort() + "/api/");
     }
 
@@ -170,7 +170,7 @@ class ApiKeySettingsTest {
         String persisted = checkStatus(get(KEYS), "saved", true);
         assertEquals(131072, get("model").required("contextLength").intValue());
         checkStatus(remove(persisted, 200), "environment", true);
-        assertSame(server.getBean(SarvamModel.class).defaultClient, server.getBean(ApiKeySettings.class).client());
+        assertSame(server.getBean(ProviderModel.class).defaultClient, server.getBean(ApiKeySettings.class).client());
         assertFalse(Files.exists(keyFile()));
         assertEquals(65536, get("model").required("contextLength").intValue());
     }
