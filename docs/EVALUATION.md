@@ -50,7 +50,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 ## Version 2 snapshot · December 23
 
-- Build `78a24a2` · One attempt per scenario. 38/39 automated, 13/14 live, 3/3 clarifications before SQL.
+- Build `42fcc9d` · One attempt per scenario. 38/39 automated, 13/14 live, 3/3 clarifications before SQL.
 - M4 rejected two facts verified in earlier turns. D7 accepted two tables whose notes named excluded groups. Both cases motivated the version 3 checks.
 
 ## Offline dataset scope checks
@@ -61,7 +61,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 ## Offline evidence review · December 23
 
-| Build `3049b7f` · one live attempt per scenario | Automated | Reviewed |
+| Build `fb831d9` · one live attempt per scenario | Automated | Reviewed |
 |---|---:|---:|
 | Live application | 4/14 | 10/14 |
 | Required scenarios | 27/34 | 32/34 |
@@ -82,7 +82,7 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 ## Generic instructions · original scores · December 23
 
-| Build `3049b7f` · one live attempt per scenario | Passed | Failed | Review |
+| Build `fb831d9` · one live attempt per scenario | Passed | Failed | Review |
 |---|---:|---:|---:|
 | Offline | 24/24 | 0 | 0 |
 | Live application | 4/14 | 9 | 1 |
@@ -98,9 +98,9 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 
 | Coverage | Evidence |
 |---|---|
-| Full run on `32901a0` | 37/39 scenarios (94.9%), 50/52 attempts, 32/34 required. Judge accepted 61/62 answers. D1 and D5 blocked release. |
+| Full run on `ef158b9` | 37/39 scenarios (94.9%), 50/52 attempts, 32/34 required. Judge accepted 61/62 answers. D1 and D5 blocked release. |
 | Review | M2 kept the default correctly. D5 reversed a comparison despite a correct table. Swapping these two grades left the total unchanged. |
-| Offline on `97e8dab` | 24/24 scenarios, 29/29 attempts. Includes both failure replays against ADK and MCP. 15 Java and 10 evaluator tests passed. |
+| Offline on `3a1fa48` | 24/24 scenarios, 29/29 attempts. Includes both failure replays against ADK and MCP. 15 Java and 10 evaluator tests passed. |
 | D1 live | First full-run trial paused to ask about adding bot time. After the fix, 299 and 300 seconds qualified, 2/5 = 40%. |
 | D5 live | Returns 80%, Delivery 85%. Checked the ranking, reasoning and all four rows against SQLite. |
 
@@ -114,15 +114,15 @@ Use a running Docker engine and Compose for P1. The probe copies tracked files i
 |---|---|
 | Full run | 34/39 automatic, 36/39 after SQLite evidence review. All 9 UI/CLI and 8 reliability scenarios passed. |
 | Judge | 53/63 accepted. Six rejections lacked reference counts and two malformed grades needed review. Independent checks leave the raw judge acceptance rate unchanged. |
-| Follow-up on 008c57d | 3/3 affected prompts passed individually before the next full run. |
-| Credit-free repeat on 008c57d | 24/24 including clean Compose startup. 13 Java tests passed. |
+| Follow-up on 5e0065c | 3/3 affected prompts passed individually before the next full run. |
+| Credit-free repeat on 5e0065c | 24/24 including clean Compose startup. 13 Java tests passed. |
 
 - **M6** · Both saved meanings were correct. An aggregate ran before clarification. On retest the agent asked first, then computed 159.84 seconds.
 - **D5** · The first recommendation gave the right queues but an incorrect combined share. Retest produced 105 of 150 misses (70%). An offline replay injects the original wrong counts and checks SQL verification.
 - **D7** · A long-label answer named excluded rows in a note. The retest listed only Returns and Delivery.
 - Full run used 359 requests and 441,034 reported tokens. Three targeted checks used another 18 model calls and 27,255 tokens. The full score excludes those retests.
 
-## Baseline · app revision 59169b2
+## Baseline · app revision 3e8556c
 
 | Area | Reviewed | Findings |
 |---|---:|---|

@@ -14,3 +14,18 @@ dist/
 .DS_Store
 data/
 evaluations/
+
+# Local workspaces and private runtime artifacts
+.idea/
+.vscode/
+*.iml
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.db3
+*.db3-*
+*.db.bak
+*.duckdb
