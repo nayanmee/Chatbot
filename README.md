@@ -2,7 +2,7 @@
 
 Strand lets support leads ask questions about SQLite data, inspect tool calls and rerun saved questions as new records arrive. The web client and CLI share one Spring Boot backend and run history.
 
-[Saved question demo](#reproduce-the-saved-question-demo) · [Credit-free checks](#credit-free-checks) · [Architecture](docs/architecture.md)
+[Saved question demo](#reproduce-the-saved-question-demo) · [Credit-free checks](#credit-free-checks) · [Design Decision One Pager](docs/Design%20Decision%20One%20Pager.pdf) · [Architecture](docs/architecture.md)
 
 ## Start with Docker Compose
 
