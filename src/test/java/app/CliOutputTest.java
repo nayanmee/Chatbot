@@ -29,14 +29,14 @@ class CliOutputTest {
             assertEquals(verbose,first.contains("SELECT 1"));
             assertEquals(verbose,first.contains("one row"));
             assertEquals(verbose,first.contains("Prompt tokens: 42"));
-            if (!verbose) assertEquals("✓ Run read-only SQL",first.strip());
+            if (!verbose) assertEquals("✓ Step 1 · Run read-only SQL",first.strip());
         }
     }
 
     @Test void alignsRowsAndPreservesSurroundingText() {
         String table = "| Name | Count |\n|---|---:|\n| A | 1 |\n| Longer | 20 |";
         assertEquals("Intro\nName     Count\n"+"─".repeat(14)+"\nA        1\nLonger   20\nEnd",
-            TerminalTable.render("Intro\n"+table+"\nEnd"));
+            TerminalTable.render("**Intro**\n"+table.replace("Longer","**Longer**")+"\nEnd"));
         for (var text : new String[]{table+"\n| incomplete |", "```\n"+table+"\n```", "a | b",
                 table.replace("Longer","A\\|B")}) assertEquals(text,TerminalTable.render(text));
     }

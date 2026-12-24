@@ -20,6 +20,12 @@ final class TerminalTable {
         boolean fenced = false;
         for (int i = 0; i < lines.length; i++) {
             if (lines[i].stripLeading().matches("(```|~~~).*")) fenced = !fenced;
+            if (!fenced && !lines[i].stripLeading().startsWith("```"))
+                lines[i] = lines[i].replaceAll("\\*\\*([^*]+)\\*\\*", "$1");
+        }
+        fenced = false;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].stripLeading().matches("(```|~~~).*")) fenced = !fenced;
             var header = cells(lines[i]);
             if (!fenced && header.length > 1 && i + 1 < lines.length) {
                 var rule = cells(lines[i+1]);

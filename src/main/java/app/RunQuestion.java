@@ -79,7 +79,9 @@ public final class RunQuestion {
                     case "execute_readonly_sql" -> "Run read-only SQL";
                     default -> name.replace('_', ' ');
                 };
-                log.println((state.equals("COMPLETED") ? "✓ " : "[" + state + "] ") + action);
+                long ordinal = seen.stream().filter(k -> k.startsWith("completed-tool:")).count() + 1;
+                seen.add("completed-tool:" + id);
+                log.println((state.equals("COMPLETED") ? "✓ " : "[" + state + "] ") + "Step " + ordinal + " · " + action);
             }
         }
     }
