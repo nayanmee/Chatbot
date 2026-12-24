@@ -19,8 +19,10 @@ final class ChatAgent {
     private final ProviderModel model;
     private final Environment env;
     private final Memory memory;
+    private final Datasets datasets;
 
-    ChatAgent(ProviderModel model, Environment env, Memory memory) {
+    ChatAgent(ProviderModel model, Environment env, Memory memory, Datasets datasets) {
+        this.datasets = datasets;
         this.model = model;
         this.env = env;
         this.memory = memory;
@@ -37,9 +39,7 @@ final class ChatAgent {
 
     private List<Memory.Turn> history(Run run, WorkspaceSettings.Values limits, ChatCompletionsClient client) {
         if (run.savedQuestionId()!=null) return List.of();
-        // Local help belongs in visible history, not in model context or paid compaction.
-        var turns = memory.recent(run.chatId()).stream()
-            .filter(t -> ChatHelp.intent(t.question()) == ChatHelp.Intent.OTHER).toList();
+        var turns = memory.recent(run.chatId());
         int keep = limits.recentTurns();
         int threshold = limits.compactTokens();
         // Approximate only. Keep the most recent complete turns verbatim.
@@ -71,6 +71,7 @@ final class ChatAgent {
     }
 
     String answer(Run run, WorkspaceSettings.Values limits, ChatTools local, ChatCompletionsClient client) {
+        var conversation = new ChatHelp(() -> datasets.schema(memory.dataset(run.chatId())));
         var turns = history(run,limits,client);
         String confirmed = memory.context(run);
         var preferences = memory.preferences(run);
@@ -80,6 +81,10 @@ final class ChatAgent {
             ? memory.previousEvidence(run, turns.getLast()) : "";
         var checks = new AnswerChecks(run.question(),prior);
         var tools = new ArrayList<Object>();
+        // A resumed clarification or later model turn must finish the original task.
+        var firstDecision = new java.util.concurrent.atomic.AtomicBoolean(
+            memory.trace(run.id()).stream().noneMatch(t -> t.kind().equals("MODEL")));
+        if (firstDecision.get()) tools.add(FunctionTool.create(conversation, ChatHelp.TOOL));
         tools.add(LongRunningFunctionTool.create(local,"ask_user"));
         if (run.savedQuestionId()==null) tools.add(FunctionTool.create(local,"save_preference"));
         if (!env.matchesProfiles("offline")) {
@@ -98,6 +103,8 @@ final class ChatAgent {
                 Answer only about the selected dataset using verified evidence.
 
                 Scope
+                - On the first decision only, if the entire message is a greeting, thanks, or asks what this app can do, call respond_conversationally alone with intent GREETING, THANKS or HELP. Recognize the intent in any language. Do not write a reply yourself.
+                - If a message also contains a task, preference, factual question, or follow-up, handle that request normally. Never use conversational help to answer questions about the dataset, skip evidence, or handle an unrelated task.
                 - For unrelated requests, briefly redirect to the selected dataset. Never answer from general knowledge or perform an unrelated task. If relevance is uncertain, inspect the schema first. For mixed requests answer only the supported part.
                 - Use list_tables or describe_table for schema questions. Name the relevant table or field exactly, including when explaining a missing field. Schema alone cannot establish row values.
                 - For each factual claim use relevant rows or calculations from this request, even on follow-ups. Only a pure reformat may repeat the immediately preceding result unchanged. Never manufacture evidence with constants or unrelated reads.
@@ -129,8 +136,17 @@ final class ChatAgent {
             .afterModelCallbackSync((ctx,response) -> {
                 // A sibling describe_table cannot justify a read in the same model decision.
                 local.beginToolBatch();
-                // Select just the question before ADK dispatches sibling tools in parallel.
                 var parts = response.content().flatMap(Content::parts).orElse(List.of());
+                boolean first = firstDecision.getAndSet(false);
+                // Validate before ADK dispatches siblings or coerces model-supplied arguments.
+                for (var part : parts) {
+                    var call = part.functionCall().orElse(null);
+                    if (call == null || !call.name().orElse("").equals(ChatHelp.TOOL)) continue;
+                    if (!first || parts.size() != 1 || !ChatHelp.valid(call.args().orElse(Map.of()))) {
+                        return Optional.of(response.toBuilder().content(message("model", AnswerChecks.SCOPE)).build());
+                    }
+                }
+                // Select just the question before ADK dispatches sibling tools in parallel.
                 if (parts.size() > 1) {
                     for (var part : parts) {
                         if (part.functionCall().flatMap(call -> call.name()).orElse("").equals("ask_user")) {
@@ -221,6 +237,8 @@ final class ChatAgent {
             for (boolean correction = false; ; correction = true) {
                 var events = runner.runAsync("local",session.id(),message("user",context),
                     RunConfig.builder().maxLlmCalls(remaining).build()).toList().blockingGet();
+                // Only a successfully executed, terminal tool can supply this server-owned text.
+                if (conversation.answer() != null) return conversation.answer();
                 for (var event : events) {
                     for (var call : event.functionCalls()) {
                         if (call.name().orElse("").equals("ask_user")) {

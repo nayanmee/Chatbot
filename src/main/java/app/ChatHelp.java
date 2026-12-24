@@ -1,41 +1,49 @@
 package app;
 
+import com.google.adk.tools.Annotations.Schema;
+import com.google.adk.tools.ToolContext;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.function.Supplier;
 
-/** Only whole, non-analytical messages qualify. Never use model output to select this path. */
-final class ChatHelp {
+/** One per invocation. Only the backend can write the terminal reply. */
+public final class ChatHelp {
+    static final String TOOL = "respond_conversationally";
     private static final String HELP = "I can explore the selected dataset, compare groups and summarize records. "
         + "You can inspect the steps behind an answer, then save the question and rerun it when the data changes.";
 
-    enum Intent { GREETING, THANKS, HELP, OTHER }
+    public enum Intent { GREETING, THANKS, HELP }
 
-    static Intent intent(String question) {
-        if (question.length() > 100) return Intent.OTHER;
-        String text = question.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")
-            .replaceFirst("[.!?]+$", "").strip();
-        return switch (text) {
-            case "hi", "hey", "hello", "hi there", "hello there", "good morning", "good evening", "good afternoon" ->
-                Intent.GREETING;
-            case "thanks", "thank you", "thanks a lot", "thank you so much" -> Intent.THANKS;
-            case "help", "can you help me", "what can you do", "what can you do for me",
-                 "how can you help", "how can you help me", "what can i ask", "what can i ask you" ->
-                Intent.HELP;
-            default -> Intent.OTHER;
-        };
+    private final Supplier<List<Datasets.Column>> schema;
+    private volatile String answer;
+
+    ChatHelp(Supplier<List<Datasets.Column>> schema) {
+        this.schema = schema;
     }
 
-    static String reply(String question, Supplier<List<Datasets.Column>> schema) {
-        return switch (intent(question)) {
+    static boolean valid(Map<String,Object> args) {
+        if (args.size() != 1 || !(args.get("intent") instanceof String value)) return false;
+        for (var intent : Intent.values()) if (intent.name().equals(value)) return true;
+        return false;
+    }
+
+    @Schema(description="End this turn with a built-in greeting, thanks acknowledgement or product help. "
+        + "Only for standalone social or capability requests. Call alone, without prose.")
+    public Map<String,Object> respond_conversationally(
+            @Schema(name="intent",description="The sole conversational intent") Intent intent,
+            @Schema(name="toolContext") ToolContext context) {
+        context.eventActions().setSkipSummarization(true);
+        answer = switch (intent) {
             case GREETING -> "Hi! What would you like to explore in this dataset? Try asking “What tables are available?”";
             case THANKS -> "You’re welcome!";
             case HELP -> examples(schema);
-            default -> null;
         };
+        return Map.of("intent",intent.name());
     }
 
-    private static String examples(Supplier<List<Datasets.Column>> schema) {
+    String answer() { return answer; }
+
+    static String examples(Supplier<List<Datasets.Column>> schema) {
         try {
             for (var column : schema.get()) {
                 String table = column.tableName();

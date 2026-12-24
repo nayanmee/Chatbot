@@ -189,6 +189,15 @@ final class Memory {
             current == null ? null : current.toString()));
     }
 
+    // Omit completed social turns from model history and saved references, including inherited
+    // turns. Keep them visible in the UI. Neither prompt text nor a requested tool is proof.
+    private static final String EXCLUDE_CONVERSATION = """
+        AND NOT EXISTS (SELECT 1 FROM trace t
+            WHERE t.run=coalesce((SELECT trace_run FROM inherited_turns WHERE run=runs.id),runs.id)
+            AND t.kind='TOOL' AND t.status='COMPLETED' AND t.name=?)
+        ORDER BY rowid
+        """;
+
     // Called inside the save transaction. The UI identifies a specific historical
     // turn. A text-only API save is a new question in the chat's current context.
     void capture(RunStore.Question q) {
@@ -208,8 +217,8 @@ final class Memory {
         // original task plus the newest requests when a very long chat must be cut.
         String references = db.query("""
             SELECT question FROM runs WHERE chat=? AND status='COMPLETED' AND saved IS NULL
-            AND rowid<? ORDER BY rowid
-            """, rows -> {
+            AND rowid<?
+            """ + EXCLUDE_CONVERSATION, rows -> {
                 var tail = new ArrayDeque<String>();
                 int size = 0;
                 boolean omitted = false;
@@ -228,7 +237,7 @@ final class Memory {
                 if (!omitted) return String.join("\n",tail);
                 return tail.removeFirst()+"\n[Some requests omitted. Clarify unresolved references.]\n"
                     +String.join("\n",tail);
-            }, chat, through);
+            }, chat, through, ChatHelp.TOOL);
         String id = q.id().toString();
         db.update("INSERT INTO saved_context VALUES(?,?)", id, meanings(q.chatId(), through, null));
         db.update("INSERT INTO saved_origins VALUES(?,?,?)", id,
@@ -335,8 +344,8 @@ final class Memory {
     List<Turn> recent(UUID chat) {
         return db.query("""
             SELECT rowid,question,answer FROM runs WHERE chat=? AND saved IS NULL AND status='COMPLETED'
-            AND rowid>coalesce((SELECT upto FROM summaries WHERE chat=?),0) ORDER BY rowid
-            """, Memory::turn, chat.toString(),chat.toString())
+            AND rowid>coalesce((SELECT upto FROM summaries WHERE chat=?),0)
+            """ + EXCLUDE_CONVERSATION, Memory::turn, chat.toString(),chat.toString(),ChatHelp.TOOL)
             .stream().filter(Turn::valid).toList();
     }
 }

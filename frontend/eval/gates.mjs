@@ -37,8 +37,8 @@ const java = {
   R7: [
     "snapshotsNeverEchoContextOrModelAnswer",
     "alignsRowsAndPreservesSurroundingText",
-    "localHelpUsesBoundSchemaAndMixedRequestsStillNeedEvidence",
-    "conversationalRoutingRejectsExtraInstructionsAndUnsafeIdentifiers",
+    "conversationUsesOneCallAndMixedRequestsStillNeedEvidence",
+    "conversationalToolRejectsExtraArgumentsAndUnsafeIdentifiers",
     "savedRunUsesConfirmedMeaningAndLatestFormatWithoutReplayingOldAnswers",
     "savedFollowUpUsesOnlyPriorRequestsAndDefinitionsFromThatTurn",
     "onlyCompletedSavedExecutionsCanBranch",

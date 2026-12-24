@@ -55,6 +55,12 @@ Chat B    Q1 ─ Q2 ─ Q3 ─ Q4 ─ Q5 (75%) ◀──────────
 - Durable trace rows record waits, model requests, compaction and tool calls. SSE reads a consistent snapshot every 150 ms per connected viewer and sends only changes, plus heartbeat comments.
 - One application database per instance. Restart interrupts unfinished runs and open trace rows. No automatic provider replay.
 
+### Conversational replies
+
+- The first model decision can call `respond_conversationally` alone with exactly one intent (`GREETING`, `THANKS` or `HELP`). No separate classifier or follow-up generation.
+- Java supplies the reply. Help examples use the current dataset’s schema, never row values. Factual requests and preferences keep their usual checks.
+- A completed conversational tool trace keeps the exchange in visible history but out of future model context, compaction and saved-question references.
+
 ### Dataset scope · web and CLI
 
 | Evidence available to the answering step | Response |

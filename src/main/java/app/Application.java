@@ -26,7 +26,7 @@ public class Application {
             env.getProperty("MODEL_LIMIT", Integer.class, 2), provider);
     }
 
-    @Bean ChatAgent agent(ProviderModel model, Environment env, RunStore store) {
-        return new ChatAgent(model, env, store.memory);
+    @Bean ChatAgent agent(ProviderModel model, Environment env, RunStore store, Datasets datasets) {
+        return new ChatAgent(model, env, store.memory, datasets);
     }
 }

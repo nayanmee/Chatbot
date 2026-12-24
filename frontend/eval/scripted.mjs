@@ -553,6 +553,37 @@ async function replayScope(c, lab) {
     c.check("Scope instruction reaches the provider",
       requests[0].messages.some((m) => m.role === "system" && m.content.includes("selected dataset") &&
         m.content.includes("general knowledge")));
+    const conversation = "respond_conversationally";
+    const params = requests[0].tools.find((t) => t.function.name === conversation)?.function.parameters;
+    c.check("Provider receives a single required conversational intent with no free-text argument",
+      isDeepStrictEqual(Object.keys(params?.properties ?? {}), ["intent"]) &&
+      isDeepStrictEqual(params.required, ["intent"]) &&
+      isDeepStrictEqual([...(params.properties.intent.enum ?? [])].sort(), ["GREETING", "HELP", "THANKS"]));
+    for (const [prompt, intent] of [
+      ["Hi", "GREETING"],
+      ["धन्यवाद!", "THANKS"],
+      ["What sorts of things can I try here?", "HELP"],
+    ]) {
+      const before = lab.requests.length;
+      const s = await ask(atlas, prompt, tool(conversation, { intent }));
+      c.check(intent + " uses one model call and a completed conversational tool",
+        lab.requests.length === before + 1 && s.run.answer?.trim() &&
+        s.trace.some((t) => t.name === conversation && t.status === "COMPLETED"));
+      if (intent === "HELP")
+        c.check("Help suggests the selected schema without quoting row values",
+          s.run.answer.includes("places") && !/Canberra|Lima|purchases/.test(s.run.answer));
+    }
+    const greeted = await ask(shop, "Good morning! " + question, { content: "Canberra" });
+    c.check("A greeting cannot authorize unsupported facts", redirect(greeted));
+    const greeting = tool(conversation, { intent: "GREETING" });
+    const siblings = await ask(shop, "Hi!", { content: null,
+      tool_calls: [...greeting.tool_calls, ...preference.tool_calls] });
+    c.check("Conversational tool cannot run alongside a preference write",
+      redirect(siblings) && !siblings.trace.some((t) => t.kind === "TOOL") &&
+      !(await lab.api("chats/" + shop)).preferences.format);
+    const late = await ask(shop, question, tool("list_tables", {}), greeting);
+    c.check("Discovery cannot be followed by a conversational shortcut",
+      redirect(late) && !late.trace.some((t) => t.name === conversation));
     const pref = await ask(shop, "Use one word when possible from now on.", preference, { content: "Done." });
     c.check("A preference gets a local acknowledgement",
       /saved/i.test(pref.run.answer) && (await lab.api("chats/" + shop)).preferences.format === "Use one word when possible.");
@@ -634,7 +665,7 @@ async function replayScope(c, lab) {
     const cli = await lab.cli(saved.id);
     c.check("Saved CLI requests have the same scope", cli.code === 0 && redirect(cli.snap) &&
       !(cli.text + cli.trace).includes("Canberra"));
-    const supported = await ask(atlas, question, sql("SELECT capital FROM places WHERE country='Australia'"),
+    const supported = await ask(atlas, "Hi! " + question, sql("SELECT capital FROM places WHERE country='Australia'"),
       { content: "Canberra" });
     c.check("The same question is valid on a supporting dataset", supported.run.answer === "Canberra" &&
       supported.trace.some((t) => t.name === "execute_readonly_sql" && t.output?.includes("Canberra")));
